@@ -4,6 +4,7 @@ PJ=Path(__file__).parent
 NAME=dict(hood='Motorhaube',fender='Kotflügel rechts',door_front='Vordertür rechts',door_rear='Hintertür rechts',quarter='Seitenwand rechts',roof='Dach',tailgate='Heckklappe',bumper_front='Stoßfänger vorn',bumper_rear='Stoßfänger hinten')
 WHAT=dict(hood='Shut line: nose, headlamps, fenders and windscreen',fender='Wheel arch, bumper seam, headlamp, hood gap, door gap and side vent',door_front='Door gaps, sill and window line',door_rear='Door gaps, sill and window line',quarter='Sill, rear door gap, wheel arch, bumper seam, tail lamp, tailgate, windows, roof and windscreen pillar',roof='Windscreen, roof joints and tailgate',tailgate='Outer gap; the holes are the rear window and the tail lamps',bumper_front='Hood gap, headlamp, seam, wheel arch; the holes are grille and intakes',bumper_rear='Wheel arch, seam, tail lamp, tailgate gap and diffuser opening')
 AX=dict(hood=(0,0,1),roof=(0,0,1),fender=(0,1,0),door_front=(0,1,0),door_rear=(0,1,0),quarter=(-.25,.85,.45),tailgate=(-.9,0,.44),bumper_front=(.75,.66,0),bumper_rear=(-.75,.66,0)) # look direction (X,L,Z)
+FOLD=dict(roof=4,bumper_front=3,bumper_rear=4)      # shorter where the neighbour folds in another direction, so the two don't meet
 STEP=dict(quarter=(95,48),bumper_front=(62,44),bumper_rear=(62,44),tailgate=(60,42),hood=(95,75),roof=(105,80),fender=(75,46),door_front=(105,46),door_rear=(100,46))
 conv=lambda Q:np.stack([-Q[...,1],1484-Q[...,0],Q[...,2]],-1)
 f2=lambda v:('%.2f'%v).replace('-0.00','0.00')
@@ -90,6 +91,22 @@ def write(n):
   sketch hood_plan on xy {{ outline = {path(q)} }}
   hood_cut = cut(hood_plan, outside: true)
 '''
+    if n in('bumper_front','tailgate'):    # likewise the edge next to the hood, and the one next to the roof
+        e=np.array(p.exterior.segmentize(6).coords)[:-1];ln=LineString(nose if n=='bumper_front' else gtop(bk0));E=e[[ln.distance(Point(q))<G+.6 for q in e]];E=E[np.argsort(E[:,0])];E=E[np.r_[True,np.diff(E[:,0])>.5]]
+        W3=conv(f(E));W3=np.concatenate([(W3*[-1,1,1])[:0:-1],W3]);out_=conv(np.array([1.,0,0]))-conv(np.zeros(3)) if n=='tailgate' else np.array([0,1.,0])
+        dz=np.array([0,0,1.]);far=W3+(dz*90 if n=='bumper_front' else dz*60+out_*60);t2=pr(W3);t3=pr(far)
+        if n=='bumper_front':m2=W3[:,0]<12;t2,t3=t2[m2],t3[m2]
+        pol=big(pol.buffer(0).union(Polygon(np.r_[t2,t3[::-1]]).buffer(.05)))
+        w=W3[:,:2];w=w[np.argsort(w[:,0])];s0=(w[4]-w[0])/(w[4,0]-w[0,0]);s1=(w[-1]-w[-5])/(w[-1,0]-w[-5,0]);X0,X1=(-1000,1000);yf=w[len(w)//2,1]
+        lo=w[0]-s0*30;hi=w[-1]+s1*30
+        if n=='bumper_front':q=np.r_[[lo],w,[hi],[[hi[0],-1500],[X1,-1500],[X1,-2500],[X0,-2500],[X0,-1500],[lo[0],-1500]]]   # keeps what lies in front of the hood
+        else:q=np.r_[[lo],w,[hi],[[X1,hi[1]],[X1,2700],[X0,2700],[X0,lo[1]]]]
+        nb='hood' if n=='bumper_front' else 'roof'
+        extra=f'''
+  // The edge along the {nb} is cut from above, like the {nb}'s own
+  sketch {nb}_plan on xy {{ outline = {path(q)} }}
+  {nb}_cut = cut({nb}_plan, outside: true)
+'''
     pol=big(pol.buffer(0)).simplify(.02);T='[%.4f, %.4f, %.4f]'
     rows=',\n'.join('    ['+', '.join(p3(q) for q in r)+']' for r in GR);print(n,GR.shape,'holes',len(pol.interiors),flush=True)
     s=f'''partdown 2
@@ -99,7 +116,7 @@ part "{NAME[n]}{" (rechte Hälfte)" if n.startswith("bumper") else ""}" {{
   made by stamp
   or made by layup, material "Carbon fiber" (density: 0.0016 g/mm3)
   param sheet: length = 1.5 in 0.8..3 "Blechstärke"
-  param fold: length = 10 in 4..12 "Tiefe der umgelegten Kante"
+  param fold: length = {FOLD.get(n,10)} in 3..12 "Tiefe der umgelegten Kante"
 
   // Curves across the panel.{' A doubled curve is a crisp edge.' if n in('hood',) or (f.cr and p.bounds[1]<0<p.bounds[3]) else ''}
   let rows = [

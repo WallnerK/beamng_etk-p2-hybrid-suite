@@ -19,13 +19,14 @@ Dreiecke im Spielnetz, Außenhaut + Kantenumschlag:
 | Hintertür (je Seite) | 597 + 186 |
 | Seitenwand (je Seite) | 1.825 + 746 |
 | Dach | 720 + 168 |
-| Heckklappe | 2.034 + 556 |
+| Heckklappe | 2.006 + 500 |
 | Stoßfänger vorn | 1.478 + 936 |
 | Stoßfänger hinten | 1.296 + 472 |
-| ganze Karosserie | 19.690 |
+| ganze Karosserie | 19.606 |
 
 Offen:
 
 - Die Radlauflippe (6 mm) steckt nur im Spielnetz, nicht in den Vorlagen für 3D Builds.
 - Türgriffe mit Griffmulden, Tankklappe, Scheiben, Leuchten, Grill, Einsätze in Lufteinlässen und Kiemen, Diffusor, Frontlippe, Schweller, Dachkantenspoiler, Reling und Spiegel fehlen.
+- Kleine Fehler: Knick am Fuß der A-Säule, ungleich breite A-Säule, leicht stufige Spiegelung auf der Haube.
 - Im Spiel noch nicht getestet; UVs, Material und jbeam fehlen.

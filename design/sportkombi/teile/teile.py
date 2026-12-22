@@ -63,9 +63,9 @@ wl=np.linspace(0,542,30);wx=np.stack([1508-13*(wl/542)**2,wl],1)
 bl=np.linspace(505,0,20);bk0=np.stack([-338+16*(bl/505)**2,bl],1);back=bk0
 dach=poly(cat(wx,rl,back),G*.5,(1,0))
 # --- tailgate
-gg=lambda p,n=2:g.uv(dicht(S3(p,n)));gtop=lambda p:g.uv(np.array(p,float),(0,1),lambda Q:Q[:,2]>1250)
+gg=lambda p,n=2:g.uv(dicht(S3(p,n)));gtop=lambda p:g.uv(dicht(np.array(p,float),5.),(0,1),lambda Q:Q[:,2]>1250)
 klappe=poly(cat(g.uv([[-1109.4,0,574.5]]),R(gg(gt)),g.uv(R(bk),(1,2),lambda Q:(Q[:,2]>1000)),gtop(R(tail)),gtop(bk0)),G,(0,0))
-glas=g.uv(np.r_[S3([(0,1064),(200,1064),(400,1064),(560,1066)]),S3([(584,1069),(593,1084),(586,1120),(568,1190),(540,1276)]),S3([(528,1302),(505,1313),(300,1330),(150,1337),(0,1339)])],(1,2),lambda Q:Q[:,2]>1000)
+glas=g.uv(dicht(np.r_[S3([(0,1064),(200,1064),(400,1064),(560,1066)]),S3([(584,1069),(593,1084),(586,1120),(568,1190),(540,1276)]),S3([(528,1302),(505,1313),(300,1330),(150,1337),(0,1339)])],5.),(1,2),lambda Q:Q[:,2]>1000)
 rl2=gg(np.r_[W['rl2'],W['rl2'][:1]],1)
 # --- bumpers
 zq=np.interp

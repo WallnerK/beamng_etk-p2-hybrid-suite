@@ -5,7 +5,7 @@ part "Kotflügel rechts" {
   made by stamp
   or made by layup, material "Carbon fiber" (density: 0.0016 g/mm3)
   param sheet: length = 1.5 in 0.8..3 "Blechstärke"
-  param fold: length = 10 in 4..12 "Tiefe der umgelegten Kante"
+  param fold: length = 10 in 3..12 "Tiefe der umgelegten Kante"
 
   // Curves across the panel. A doubled curve is a crisp edge.
   let rows = [
