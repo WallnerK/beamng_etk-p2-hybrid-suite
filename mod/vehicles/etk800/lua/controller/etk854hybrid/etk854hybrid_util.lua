@@ -4,6 +4,7 @@
 -- alias (local clamp = U.clamp), so call sites and upvalue counts stay as they were.
 -- Only exact copies live here: a variant with different NaN / string / boolean handling is a
 -- separate function below, or stays in its own file.
+-- faultGuard (end of file) keeps no module state either: the latch lives in the object it returns.
 
 local M = {}
 
@@ -104,6 +105,47 @@ local function str(v)
   return nil
 end
 
+-- Fault containment for the hooks the engine calls on a controller without pcall (updateGFX,
+-- coupler events, the later init stages, reset): an uncaught error there disables the vehicle.
+--   local FG = U.faultGuard("etk854hybrid_x", safeState)
+--   M.updateGFX = FG.wrap("updateGFX", updateGFX)
+--   M.reset = FG.wrapReset("reset", reset)
+-- First error in a wrapped hook: the fault is latched, safeState(err) runs under pcall (it puts
+-- the controller into its documented safe state and publishes it), and ONE error-level line
+-- "ETK854 FAULT: <controller>: <hook>: <error>" is logged. While latched, every wrapped hook
+-- returns at once. A wrapReset hook re-arms first: a vehicle reset re-initialises the
+-- controller, and an error that is still there faults (and logs) again on the next call.
+-- Without an error: one flag test and one pcall per call, no allocation (the wrappers are
+-- built once; arity 5 = the widest hook, onCouplerAttached). Return values are dropped (the
+-- engine uses none of these hooks' results).
+-- FG.fault / FG.hook / FG.err / FG.count are readable (API functions, getState).
+local function faultGuard(name, safeState)
+  local g = {name = name, fault = false, hook = nil, err = nil, count = 0}
+  local function trip(hook, err)
+    g.fault, g.hook, g.err = true, hook, tostring(err)
+    g.count = g.count + 1
+    local okS, errS = true, nil
+    if safeState then okS, errS = pcall(safeState, g.err) end
+    log("E", name, "ETK854 FAULT: " .. name .. ": " .. hook .. ": " .. g.err ..
+      (okS and "" or (" | safe state incomplete: " .. tostring(errS))))
+  end
+  function g.wrap(hook, fn)
+    return function(a, b, c, d, e)
+      if g.fault then return end
+      local ok, err = pcall(fn, a, b, c, d, e)
+      if not ok then trip(hook, err) end
+    end
+  end
+  function g.wrapReset(hook, fn)
+    return function(a, b, c, d, e)
+      g.fault = false
+      local ok, err = pcall(fn, a, b, c, d, e)
+      if not ok then trip(hook, err) end
+    end
+  end
+  return g
+end
+
 M.clamp = clamp
 M.clampMinMax = clampMinMax
 M.clamp01 = clamp01
@@ -118,5 +160,6 @@ M.sgn = sgn
 M.sw = sw
 M.copy = copy
 M.str = str
+M.faultGuard = faultGuard
 
 return M

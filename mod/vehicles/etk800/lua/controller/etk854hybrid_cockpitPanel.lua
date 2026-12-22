@@ -2,7 +2,7 @@
 -- Target: BeamNG.drive 0.39.4
 --
 -- Part etk854hybrid_navi_energyflow (slot "gps"). Owns UI state only: the centre-screen view
--- (ENERGY / MAP / TRAILER), the cluster view (AUTO / HYBRID / EFFICIENCY / SPORT / MINIMAL;
+-- (ENERGY / MAP / TRAILER / OFFROAD), the cluster view (AUTO / HYBRID / EFFICIENCY / SPORT / MINIMAL;
 -- AUTO follows the Driving Experience) and the MENU overlay, an in-car control panel with every
 -- Actions app setting plus the display selections. Vehicle modes are never stored here: every
 -- highlight is recomputed from electrics / owner getters, every change goes through the owning
@@ -18,8 +18,10 @@
 --   openMenu(tab) closeMenu() getState()                        tests / console
 --
 -- Electrics: etk854hybrid_cdView (effective centre view), _cdMenu 0|1, _cdTab,
---   _clusterViewSel, _clusterView (AUTO resolved). TRAILER needs etk854hybrid_tsaState;
---   without it ENERGY is shown and the selection is kept.
+--   _clusterViewSel, _clusterView (AUTO resolved). TRAILER needs etk854hybrid_tsaState,
+--   OFFROAD needs etk854hybrid_offroad (offroad level fitted); without it ENERGY is shown and
+--   the selection is kept. ENERGY shows the trailer / offroad page by itself while the trailer
+--   or the armed level asks for it (rules in etk854hybrid_navi_screen.js pageOf).
 --
 -- Page protocol (etk854hybrid_cockpit_panel.js): obj:queueWebViewJS(screenTag,
 --   "etk854hybridPanel(<json>)") with {v = 1, view, menu = 0|1, tab, w, tp}; tab / w only with
@@ -47,13 +49,15 @@ local LOG_TAG = "etk854hybrid_cockpitPanel"
 local K = {
   tabs = {"DRIVE", "EV", "CHASSIS", "TRAILER", "DISPLAY"},
   tabIdx = {DRIVE = 1, EV = 2, CHASSIS = 3, TRAILER = 4, DISPLAY = 5},
-  centreOk = {ENERGY = true, MAP = true, TRAILER = true},
+  centreOk = {ENERGY = true, MAP = true, TRAILER = true, OFFROAD = true},
   -- cluster selections in cycle order (also the set of valid names)
   clusterNext = {AUTO = "HYBRID", HYBRID = "EFFICIENCY", EFFICIENCY = "SPORT", SPORT = "MINIMAL", MINIMAL = "AUTO"},
   -- cluster view AUTO per Driving Experience
   autoCluster = {COMFORT = "HYBRID", ECO_PRO = "EFFICIENCY", SPORT = "SPORT"},
   lcLabel = {IDLE = "LAUNCH", ARMED = "LC ARMED", READY = "LC READY", ACTIVE = "LC GO"}, -- as the Actions app
   rgHint = {OFF = "SAILING", HIGH = "ONE-PEDAL"},
+  -- SPORT sets the level itself (VCU ctx.autoRegen) and never sails
+  rgHintSport = "AUTO", rgHintDrift = "SPORT DRIFT",
   -- the 8HP shift logic is a module, not a controller; vehicleController may load it under either key
   shiftKeys = {"controller/vehicleController/shiftLogic/etk854hybrid_8hp", "controller/shiftLogic-etk854hybrid_8hp"},
   gaugeName = "gauges/customModules/etk854hybrid_gaugeData",
@@ -93,16 +97,18 @@ local K = {
     ras = {t = {"OFF", "ON + DSC", "ON - DSC"}, a = {"OFF", "DSC", "NODSC"}, c = {"amber", "blue", "lblue"}},
     trl = {t = {"AUTO", "ON", "OFF"}, a = {"AUTO", "ON", "OFF"}, c = "amber"},
     air = {t = {"ON", "OFF"}, a = {"ON", "OFF"}, c = {"green", "amber"}},
-    cv = {t = {"ENERGY", "MAP", "TRAILER"}, a = {"ENERGY", "MAP", "TRAILER"}, c = "blue"},
+    cv = {t = {"ENERGY", "MAP", "TRAILER", "OFFROAD"}, a = {"ENERGY", "MAP", "TRAILER", "OFFROAD"}, c = "blue"},
+    -- offroad level without trailer stability (no tow hitch): OFFROAD on the third tile
+    cvo = {t = {"ENERGY", "MAP", "OFFROAD"}, a = {"ENERGY", "MAP", "OFFROAD"}, c = "blue"},
     kv = {t = {"AUTO", "HYBRID", "EFFIC.", "SPORT", "MINIMAL"}, a = {"AUTO", "HYBRID", "EFFICIENCY", "SPORT", "MINIMAL"}, c = "blue"}
   },
   -- IN keys forming the layout signature: common + per tab
-  sigCommon = {"tab", "level", "focus", "flash", "view", "csel", "ceff", "tav"},
+  sigCommon = {"tab", "level", "focus", "flash", "view", "csel", "ceff", "tav", "oav"},
   sigTab = {
-    DRIVE = {"de", "rg", "sp", "spSel", "spHint", "lc", "lcTxt", "lcBtn", "lcBtnS", "lcValS"},
+    DRIVE = {"de", "rg", "rgH", "sp", "spSel", "spHint", "lc", "lcTxt", "lcBtn", "lcBtnS", "lcValS"},
     EV = {"ed", "soc", "tgt", "bc"},
     CHASSIS = {"dm", "dsc", "awd", "rasOn", "ras"},
-    TRAILER = {"tpin", "thint", "air", "airOn", "airCol", "airHint"},
+    TRAILER = {"trl", "tpin", "thint", "air", "airOn", "airCol", "airHint"},
     DISPLAY = {"gd", "trip"}
   },
   sig = {} -- per tab: sigCommon + sigTab[tab], filled below
@@ -141,7 +147,7 @@ local CFG = {
 -- UI state (never vehicle modes)
 local ST = {
   centreSel = "ENERGY", clusterSel = "AUTO", -- driver selections
-  view = "ENERGY", clusterView = "HYBRID", trailerAvail = false, -- effective
+  view = "ENERGY", clusterView = "HYBRID", trailerAvail = false, offroadAvail = false, -- effective
   menu = false, tab = 1, level = "tabs", focusId = nil, focusIdx = 1,
   clock = 0, idle = 0, realT = nil, -- clock = UI time (real seconds)
   flashId = nil, flashT = -1e9,
@@ -243,7 +249,10 @@ end
 local function publish()
   local ev = electrics.values
   ST.trailerAvail = type(ev.etk854hybrid_tsaState) == "string"
-  ST.view = (ST.centreSel == "TRAILER" and not ST.trailerAvail) and "ENERGY" or ST.centreSel
+  ST.offroadAvail = type(ev.etk854hybrid_offroad) == "string"
+  local sel = ST.centreSel
+  ST.view = ((sel == "TRAILER" and not ST.trailerAvail) or (sel == "OFFROAD" and not ST.offroadAvail))
+    and "ENERGY" or sel
   ST.clusterView = effCluster(ST.clusterSel)
   ev.etk854hybrid_cdView = ST.view
   ev.etk854hybrid_cdMenu = ST.menu and 1 or 0
@@ -267,7 +276,8 @@ local function setCentreView(name)
   return n
 end
 
--- ENERGY -> MAP -> TRAILER (while available) -> ENERGY, from the effective view
+-- ENERGY -> MAP -> TRAILER -> OFFROAD -> ENERGY (TRAILER / OFFROAD while available), from the
+-- effective view
 local function cycleCentreView()
   publish()
   local cur = ST.view
@@ -276,6 +286,8 @@ local function cycleCentreView()
     nxt = "MAP"
   elseif cur == "MAP" and ST.trailerAvail then
     nxt = "TRAILER"
+  elseif (cur == "MAP" or cur == "TRAILER") and ST.offroadAvail then
+    nxt = "OFFROAD"
   end
   return setCentreView(nxt)
 end
@@ -330,6 +342,7 @@ OPS.trl = function(a)
 end
 OPS.air = function(a) call("etk854hybrid_airCompressor", "setEnabled", a == "ON") end
 OPS.cv = function(a) setCentreView(a) end
+OPS.cvo = OPS.cv
 OPS.kv = function(a) setClusterView(a) end
 OPS.trip = function() call(K.gaugeName, "resetTripComputer") end
 
@@ -339,6 +352,11 @@ GATHER.DRIVE = function(I, ev)
   local de = up(ev.etk854hybrid_deMode)
   I.de = de
   I.rg = up(ev.etk854hybrid_regenLevel)
+  if de == "SPORT" then
+    I.rgH = (tonumber(ev.etk854hybrid_sportDrift) or 0) > 0.5 and K.rgHintDrift or K.rgHintSport
+  else
+    I.rgH = K.rgHint[I.rg] or ""
+  end
   I.sp, I.spSel, I.spHint = 0, "AUTO", ""
   local m = shiftModule()
   if m then
@@ -379,10 +397,7 @@ end
 
 GATHER.EV = function(I, ev)
   I.ed = up(ev.etk854hybrid_edriveMode)
-  local soc = numv(ev.etk854hybrid_batterySoc) -- percent
-  if soc and soc <= 1.5 then
-    soc = soc * 100
-  end
+  local soc = numv(ev.etk854hybrid_batterySoc) -- always percent
   I.soc = soc and sfmt("SOC %d %%", floor(soc + 0.5)) or "SOC -- %"
   local tgt = numv(ev.etk854hybrid_targetSoc) -- 0..1
   if tgt and tgt > 1.5 then
@@ -402,6 +417,9 @@ GATHER.CHASSIS = function(I, ev)
 end
 
 GATHER.TRAILER = function(I, ev)
+  -- no trailer-mode provider (neither the self-leveling nor the adaptive struts publish the
+  -- channel): the row is hidden, as the TRAILER cell of the Actions app
+  I.trl = ev.etk854hybrid_trailerMode ~= nil and 1 or 0
   -- pin of the self-leveling: nil = AUTO, true = ON, false = OFF
   local pin
   local lev = controller.getController("etk854hybrid_selfLeveling")
@@ -447,6 +465,7 @@ local function gather()
   I.flash = (ST.flashId and ST.clock - ST.flashT < K.flashS) and ST.flashId or ""
   I.view, I.csel, I.ceff = ST.view, ST.clusterSel, ST.clusterView
   I.tav = ST.trailerAvail and 1 or 0
+  I.oav = ST.offroadAvail and 1 or 0
   GATHER[tabName](I, electrics.values)
   local keys = K.sig[tabName]
   for j = 1, #keys do
@@ -518,7 +537,7 @@ end
 
 BUILD.DRIVE = function(I)
   segRow("DRIVING MODE", nil, "de", I.de)
-  segRow("RECUPERATION", K.rgHint[I.rg], "rg", I.rg)
+  segRow("RECUPERATION", I.rgH, "rg", I.rg)
   if I.sp == 1 then
     segRow("GEARBOX PROGRAM", I.spHint, "sp", I.spSel)
   end
@@ -556,7 +575,9 @@ BUILD.CHASSIS = function(I)
 end
 
 BUILD.TRAILER = function(I)
-  segRow("TRAILER MODE", I.thint, "trl", I.tpin)
+  if I.trl == 1 then
+    segRow("TRAILER MODE", I.thint, "trl", I.tpin)
+  end
   if I.air ~= "" then
     local on = I.airOn == 1
     segRow("AIR COMPRESSOR", I.airHint, "air", on and "ON" or "OFF", nil, false, on and I.airCol or nil)
@@ -564,7 +585,12 @@ BUILD.TRAILER = function(I)
 end
 
 BUILD.DISPLAY = function(I)
-  segRow("CENTRE DISPLAY", nil, "cv", I.view, I.tav == 1 and 3 or 2)
+  -- the views this car can show, in cycle order
+  if I.oav == 1 and I.tav ~= 1 then
+    segRow("CENTRE DISPLAY", nil, "cvo", I.view)
+  else
+    segRow("CENTRE DISPLAY", nil, "cv", I.view, I.tav == 1 and (I.oav == 1 and 4 or 3) or 2)
+  end
   segRow("INSTRUMENT CLUSTER", I.csel == "AUTO" and ("AUTO: " .. I.ceff) or nil, "kv", I.csel)
   local y = I.gd == 1 and rowLabel("TRIP COMPUTER")
   if y then
@@ -1082,7 +1108,7 @@ end
 
 local function getState()
   return {
-    view = ST.view, viewSel = ST.centreSel, trailerAvail = ST.trailerAvail,
+    view = ST.view, viewSel = ST.centreSel, trailerAvail = ST.trailerAvail, offroadAvail = ST.offroadAvail,
     menu = ST.menu and 1 or 0, tab = K.tabs[ST.tab], level = ST.level,
     focus = ST.level == "tabs" and ("tab." .. K.tabs[ST.tab]) or ST.focusId,
     clusterSel = ST.clusterSel, clusterView = ST.clusterView,

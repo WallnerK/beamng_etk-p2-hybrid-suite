@@ -1,0 +1,26 @@
+{
+  "etk854hybrid_equipment": {
+    "name": "etk854hybrid_equipment",
+    "mapTo": "etk854hybrid_equipment",
+    "class": "Material",
+    "persistentId": "6f0c9d3a-3f0b-4b52-9a0e-5c1f8542a7d1",
+    "Stages": [
+      {
+        "baseColorMap": "/vehicles/etk800/etk854hybrid_equipment_b.color.png",
+        "metallicMap": "/vehicles/etk800/etk854hybrid_equipment_m.data.png",
+        "roughnessMap": "/vehicles/etk800/etk854hybrid_equipment_r.data.png",
+        "metallicFactor": 1,
+        "roughnessFactor": 1
+      },
+      {},
+      {},
+      {}
+    ],
+    "activeLayers": 1,
+    "dynamicCubemap": true,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "translucentBlendOp": "None",
+    "version": 1.5
+  }
+}

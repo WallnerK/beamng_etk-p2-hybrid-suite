@@ -13,7 +13,8 @@
     //
     // Two stages:
     //   1. motorTorqueControl: early, soft, never to zero (minimumThrottleLimit).
-    //      E-torque is trimmed slightly before ICE torque (fastest actuator).
+    //      E-torque is trimmed harder than ICE torque (fastest actuator), at
+    //      the same slip threshold.
     //   2. brakeControl: later (yaw ~1.4x, slip angle ~1.5x stage 1) and hard.
     //      Brake TC fades out above maxVelocity (low-speed traction aid).
     //
@@ -107,6 +108,11 @@
         ],
 
         "tractionControl": {
+            // Slip reference speed floor [m/s], stock 10. Below it the slip is
+            // (wheel - vehicle) / floor; in a tight slow turn the outer-wheel
+            // geometry alone reads 0.04-0.06 with 10 and used up half the
+            // window. 14 = x0.71 below 50 km/h, unchanged above (2026-11-17).
+            "velocityOffsetThreshold": 14,
             // One wheelGroup per motor; both resolve to the same driven axle, so
             // each device gets its own torque-trim PID.
             "tractionControlledMotors": ["mainEngine", "integratedMotor"]
@@ -122,9 +128,11 @@
                     // start. The PID regulates on maxSlip - slipThreshold: +0.01
                     // threshold = ~+0.01 launch slip, little margin at full throttle.
                     ["mainEngine",      0.08,            2.5,   0.20,  0.20,  200,              80,                0.10],
-                    // E-machine: earlier and harder (responds within one physics
-                    // step); the low floor lets TC lean on it before the ICE.
-                    ["integratedMotor", 0.07,            3.0,   0.25,  0.20,  200,              80,                0.05]
+                    // E-machine: same threshold as the ICE, harder gains and a lower
+                    // floor (responds within one physics step). A lower threshold than
+                    // the ICE loop pins the E-machine at its floor for as long as the
+                    // ICE loop regulates the slip at its own setpoint (2026-11-17).
+                    ["integratedMotor", 0.08,            3.0,   0.25,  0.20,  200,              80,                0.05]
                 ]
             }
         },
@@ -163,6 +171,8 @@
         ],
 
         "tractionControl": {
+            // Slip reference speed floor, see the RWD part.
+            "velocityOffsetThreshold": 14,
             // On AWD both devices resolve to all four wheels.
             "tractionControlledMotors": ["mainEngine", "integratedMotor"]
         },
@@ -175,7 +185,7 @@
                 "wheelGroupSettings": [
                     ["motorName",       "slipThreshold", "kP",  "kI",  "kD",  "integralInCoef", "integralOutCoef", "minimumThrottleLimit"],
                     ["mainEngine",      0.10,            2.2,   0.20,  0.20,  200,              80,                0.12],
-                    ["integratedMotor", 0.09,            2.6,   0.25,  0.20,  200,              80,                0.06]
+                    ["integratedMotor", 0.10,            2.6,   0.25,  0.20,  200,              80,                0.06]
                 ]
             }
         },
@@ -236,7 +246,7 @@
                     "order": 10,
                     "settings": [
                         ["type"],
-                        ["controller", {"controllerName": "tractionControl", "isEnabled": true}],
+                        ["controller", {"controllerName": "tractionControl", "isEnabled": true, "velocityOffsetThreshold": 14}],
                         ["controller", {"controllerName": "yawControl", "isEnabled": true}],
                         // "default" restores the fitted parts' boot calibration, so
                         // RWD and AWD keep their own thresholds; isEnabled after the
@@ -267,7 +277,10 @@
                     "order": 20,
                     "settings": [
                         ["type"],
-                        ["controller", {"controllerName": "tractionControl", "isEnabled": true}],
+                        // DTC keeps the stock slip reference speed 10: with 14 a full-throttle
+                        // launch spins more below 50 km/h (QA T34c |RL-RR| p95 2.8 -> 3.2,
+                        // 2 km/h slower at 2.5 s; 2026-11-18)
+                        ["controller", {"controllerName": "tractionControl", "isEnabled": true, "velocityOffsetThreshold": 10}],
                         ["controller", {"controllerName": "yawControl", "isEnabled": true}],
                         // No "default" restore: only the listed keys change (same
                         // values for RWD and AWD).
@@ -277,7 +290,7 @@
                             // ~2x the DSC slip budget (steering on the throttle)
                             "tractionControl.wheelGroupSettings.mainEngine.slipThreshold": 0.16,
                             "tractionControl.wheelGroupSettings.mainEngine.minimumThrottleLimit": 0.25,
-                            "tractionControl.wheelGroupSettings.integratedMotor.slipThreshold": 0.15,
+                            "tractionControl.wheelGroupSettings.integratedMotor.slipThreshold": 0.16,
                             "tractionControl.wheelGroupSettings.integratedMotor.minimumThrottleLimit": 0.20,
                             "yawControl.isEnabled": true,
                             // Wider than DSC, still below the DTC brake stage

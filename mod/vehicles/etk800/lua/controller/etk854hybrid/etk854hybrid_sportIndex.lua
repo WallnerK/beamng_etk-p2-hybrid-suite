@@ -78,6 +78,8 @@ local function logBand(ctx)
   local edge = (b > st.band) and P.BANDS[b] or P.BANDS[st.band]
   if edge and abs(st.S - edge) < P.BAND_HYST then return end
   st.band = b
+  -- event line only at debug log level >= 1 (0 as shipped; tools/parse_iceseq_log.py reads it)
+  if not ctx or (ctx.debugLevel or 0) < 1 then return end
   log("I", "etk854hybrid.sportIdx", string.format(
     "[SPORTIDX] band=%d S=%.2f W=%.2f pedal=%.2f v=%.0fkm/h", b, st.S, st.W,
     (ctx and ctx.pedalIn) or 0, (ctx and ctx.speedKmh) or 0))

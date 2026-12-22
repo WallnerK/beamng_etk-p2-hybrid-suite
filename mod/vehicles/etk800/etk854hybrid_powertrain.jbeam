@@ -42,7 +42,13 @@
         // launch control preload (generator load lets the ICE build boost)
         ["$etk854hybrid_lcGenLoad", "range", "", "Hybrid System", 1, 0, 2, "Launch Control: E-Machine as Load (0 = Off, 1 = On, 2 = Gasoline Only)", "While preloading against the brakes, the torque at the converter is regulated to the car's holding limit (rear brakes + tires against the front brakes). 1 = the combustion engine runs at full load (boost) and the e-machine, acting as a generator, absorbs the torque above the holding limit. 0 = combustion engine only, throttled to the holding limit (little boost). 2 = generator on gasoline engines only. The e-machine never drives during preload.", {"minDis":0, "maxDis":2, "stepDis":1, "subCategory":"Launch Control"}],
         // EV creep / virtual idle (etk854hybrid_creep.lua + motorShaft creepFloor)
-        ["$etk854hybrid_evCreep", "range", "on/off", "Hybrid System", 1, 0, 1, "EV Creep (0 = Off, 1 = On)", "1 = in D/S/M/R the car also creeps on electric power alone, like a conventional automatic (the e-machine holds the converter at idle speed); with the brake pedal or parking brake applied at standstill the e-machine stops. 0 = creep only with the combustion engine coupled.", {"minDis":0, "maxDis":1, "stepDis":1, "subCategory":"E-Machine"}]
+        ["$etk854hybrid_evCreep", "range", "on/off", "Hybrid System", 1, 0, 1, "EV Creep (0 = Off, 1 = On)", "1 = in D/S/M/R the car also creeps on electric power alone, like a conventional automatic (the e-machine holds the converter at idle speed); with the brake pedal or parking brake applied at standstill the e-machine stops. 0 = creep only with the combustion engine coupled.", {"minDis":0, "maxDis":1, "stepDis":1, "subCategory":"E-Machine"}],
+        // start-up selection (VCU "Start-up selection and mode memory"): slider
+        // position = 0-based index in the mode order; defaults = the behaviour
+        // before these variables (COMFORT / AUTO EV / MED)
+        ["$etk854hybrid_startDe", "range", "", "Hybrid System", 0, 0, 2, "Startup Driving Experience (0 = COMFORT, 1 = ECO PRO, 2 = SPORT)", "Driving Experience when the car is spawned. 0 = COMFORT, 1 = ECO PRO, 2 = SPORT (with its stability-control setting and its own recuperation level). Switch while driving with Alt+F or in the Actions app; a vehicle reset keeps the mode selected while driving.", {"minDis":0, "maxDis":2, "stepDis":1, "subCategory":"Start-Up Modes"}],
+        ["$etk854hybrid_startEv", "range", "", "Hybrid System", 0, 0, 2, "Startup EV Mode (0 = AUTO EV, 1 = MAX EV, 2 = BATTERY CONTROL)", "EV mode when the car is spawned. 0 = AUTO EV (the car chooses between electric and combustion drive), 1 = MAX EV (electric only; falls back to AUTO EV when the battery is nearly empty), 2 = BATTERY CONTROL (holds or charges the battery to the target state of charge). Switch while driving with Alt+E or in the Actions app; a vehicle reset keeps the mode selected while driving.", {"minDis":0, "maxDis":2, "stepDis":1, "subCategory":"Start-Up Modes"}],
+        ["$etk854hybrid_startRegen", "range", "", "Hybrid System", 2, 0, 3, "Startup Recuperation Level (0 = OFF, 1 = LOW, 2 = MED, 3 = HIGH)", "Recuperation level when the car is spawned. 0 = OFF (sailing when off the throttle), 1 = LOW, 2 = MED, 3 = HIGH (one-pedal driving down to a stop). SPORT uses its own level while it is active and returns to this one afterwards. Switch while driving with Alt+R or in the Actions app; a vehicle reset keeps the level selected while driving.", {"minDis":0, "maxDis":3, "stepDis":1, "subCategory":"Start-Up Modes"}]
     ],
 
     "controller": [
@@ -61,7 +67,13 @@
             // gamepad step the pedal, so every quick press would start the ICE.
             // With an analog pedal e.g. 2.5.
             "iceRateUrgent": 0,
+            // Start-up selection of a freshly loaded car: these three plus
+            // batteryControlTargetSoc. A vehicle reset keeps the driver's
+            // selection (not with the QA rig on the vehicle).
             "batteryControlTargetSoc": 0.90,
+            "startDeMode": "$etk854hybrid_startDe",
+            "startEvMode": "$etk854hybrid_startEv",
+            "startRegenLevel": "$etk854hybrid_startRegen",
             // Combined ICE + E-machine torque cap at the converter input [Nm],
             // base = E-Boost stage 0; effective cap = base + stage bonus
             // (VCU BOOST_STAGES capBonusNm: 0 / +100 / +220 / +370). An ECU part may override the base with
@@ -97,7 +109,14 @@
             "creepHillGrade": 0.05,
             "creepHighReverse": 1
         }],
-        ["etk854HybridUI", {"name": "hybridUI"}]
+        ["etk854HybridUI", {"name": "hybridUI"}],
+        // radial menu (quick access) folder "ETK 854" under Vehicle Features: driving
+        // experience, EV mode, recuperation, trailer / offroad / rear-axle steering / HDC
+        // when fitted; no per-frame code (etk854hybrid_radialMenu.lua)
+        ["etk854hybrid_radialMenu", {"name": "etk854hybrid_radialMenu"}],
+        // hill descent control button (the control runs in hybridControl, module
+        // etk854hybrid_hillDescent); does nothing without the offroad level
+        ["etk854hybrid_hdc", {"name": "etk854hybrid_hdc"}]
     ],
 
     "actionsEnabled": [
@@ -121,7 +140,8 @@
         ["etk854hybrid_targetSocUp"],
         ["etk854hybrid_targetSocDown"],
         ["etk854hybrid_cycleShiftProgram"],
-        ["etk854hybrid_toggleTrailerMode"]
+        ["etk854hybrid_toggleTrailerMode"],
+        ["etk854hybrid_toggleHdc"]
     ],
 
     "mainEngine": {

@@ -11,9 +11,24 @@
 -- re-publishes. Both must exist, otherwise controller.lua re-runs init and
 -- the selection falls back to the jbeam default.
 --
+-- Offroad level (etk854hybrid_offroad ON / RAISING, selfLeveling; nil on
+-- configs without it) below offroadMaxKmh: the actuator's minimumLock is
+-- raised to offroadMinLock (stock: scaled by throttle, 0 while braking or
+-- with the handbrake) and set back to its jbeam value ("default") above
+-- offroadMaxKmh or when the level drops. Channel nil: the actuator is never
+-- touched.
+--
+-- Software fault (a Lua error in an engine-called hook, see faultSafeState):
+-- the last commanded mode stays on the shaft and on the channel, the front
+-- torque reads 0 and the offroad minimum lock goes back to its jbeam value;
+-- setMode / toggle keep working.
+--
 -- API: setMode("AWD" | "2WD", case-insensitive, "RWD" = "2WD"), toggle(), getMode()
 -- Publishes: etk854hybrid_awdMode ("AWD" | "2WD"),
---            etk854hybrid_awdFrontTqNm (front output torque [Nm])
+--            etk854hybrid_awdFrontTqNm (front output torque [Nm]),
+--            etk854hybrid_awdCentreLock (offroad minimum lock in force 0..1, 0 = jbeam value
+--            "default", which is 0 on etk854hybrid_transfercase; set with every minimumLock
+--            send, so nil on configs without the offroad level; centre-screen offroad page)
 
 local M = {}
 
@@ -33,7 +48,10 @@ local st = {
   mode = MODE_AWD,
   frontTorqueName = "outputTorque2",
   hasBuiltRadial = false,
-  lockParams = {isEnabled = true} -- reused
+  lockParams = {isEnabled = true}, -- reused
+  -- offroad minimum lock: on below onMs, off above offMs; applied = last sent (nil = never)
+  ofr = {minLock = 0.6, onMs = 55 / 3.6, offMs = 60 / 3.6, low = false, applied = nil,
+         params = {minimumLock = "default"}}
 }
 
 local function publish()
@@ -135,6 +153,23 @@ local function buildRadial()
   })
 end
 
+-- Offroad level: coupling minimum lock at low speed, sent on change only.
+local function updateOffroadLock()
+  local ev, o = electrics.values, st.ofr
+  local lvl = ev.etk854hybrid_offroad
+  if lvl == nil and o.applied == nil then return end
+  local v = math.abs(tonumber(ev.airspeed) or 0)
+  if v > o.offMs then o.low = false elseif v < o.onMs then o.low = true end
+  local want = ((lvl == "ON" or lvl == "RAISING") and o.low) and o.minLock or "default"
+  if want == o.applied then return end
+  local c = controller.getController(st.splitLockName)
+  if not (c and c.setParameters) then return end
+  o.params.minimumLock = want
+  c.setParameters(o.params)
+  o.applied = want
+  ev.etk854hybrid_awdCentreLock = want == "default" and 0 or want
+end
+
 local function updateGFX(dt)
   local shaft = st.shaft
   if not shaft then
@@ -150,11 +185,17 @@ local function updateGFX(dt)
     publish()
   end
   electrics.values.etk854hybrid_awdFrontTqNm = shaft[st.frontTorqueName] or 0
+  updateOffroadLock()
 end
 
 local function init(jbeamData)
   st.splitLockName = jbeamData.splitLockName or "electronicSplitShaftLock"
   st.disableSplitLockIn2WD = jbeamData.disableSplitLockIn2WD and true or false
+  local o = st.ofr
+  o.minLock = math.max(0, math.min(1, tonumber(jbeamData.offroadMinLock) or o.minLock))
+  o.offMs = math.max(0, tonumber(jbeamData.offroadMaxKmh) or o.offMs * 3.6) / 3.6
+  o.onMs = math.max(0, o.offMs - 5 / 3.6)
+  o.low, o.applied = false, nil -- a fresh actuator init starts at its jbeam minimumLock
 
   local shaftName = jbeamData.shaftName or "transfercase"
   st.shaftName = shaftName
@@ -205,13 +246,38 @@ local function deserialize(data)
   end
 end
 
+-- Fault containment of the engine-called hooks (etk854hybrid_util.faultGuard).
+-- Safe state = the last commanded mode held: the shaft is not touched, the mode
+-- channel is re-published, the front torque telemetry reads 0 and a raised
+-- offroad minimum lock is set back to the actuator's jbeam value (it would
+-- otherwise stay raised at any speed). External mode changes are no longer
+-- adopted; setMode / toggle still switch and publish. A vehicle reset re-arms
+-- the controller.
+local function faultSafeState()
+  local ev, o = electrics.values, st.ofr
+  ev.etk854hybrid_awdMode = st.mode
+  ev.etk854hybrid_awdFrontTqNm = 0
+  if o.applied ~= nil and o.applied ~= "default" then
+    o.applied = nil -- unknown until the call below went through
+    local c = controller.getController(st.splitLockName)
+    if c and c.setParameters then
+      o.params.minimumLock = "default"
+      c.setParameters(o.params)
+      o.applied = "default"
+      ev.etk854hybrid_awdCentreLock = 0
+    end
+  end
+end
+
+local FG = require("controller/etk854hybrid/etk854hybrid_util").faultGuard("etk854hybrid_awdMode", faultSafeState)
+
 M.init = init
-M.initLastStage = initLastStage
-M.reset = reset
-M.resetLastStage = resetLastStage
-M.updateGFX = updateGFX
+M.initLastStage = FG.wrap("initLastStage", initLastStage)
+M.reset = FG.wrapReset("reset", reset)
+M.resetLastStage = FG.wrap("resetLastStage", resetLastStage)
+M.updateGFX = FG.wrap("updateGFX", updateGFX)
 M.serialize = serialize
-M.deserialize = deserialize
+M.deserialize = FG.wrap("deserialize", deserialize)
 
 M.setMode = setMode
 M.toggle = toggle

@@ -34,7 +34,7 @@
 -- etk854hybrid_launchState (Actions app) IDLE | ARMED | READY | ACTIVE (PRELOAD
 -- published as ARMED; the shift logic holds gear 1 in READY), plus launch* diagnostics.
 -- ctx: launchArmed / Ready / Active (iceSequencer forces the ICE on), launchHold
--- (torqueCoord hold branch), launchIceThr, launchGenNm, launchPumpCapNm,
+-- (torqueCoord hold branch), launchIceThr, launchPumpCapNm,
 -- launchTargetRpm, launchGuardNm (request cap), launchSeedNm (one-shot at FIRE),
 -- launchDrop (one-shot torqueCoord reset after an abort).
 -- All constants in LC, all state in st (LuaJIT 60-upvalue limit).
@@ -188,6 +188,12 @@ end
 
 local function lcLog(fmt, ...)
   log("I", "etk854hybrid.launch", string.format(fmt, ...))
+end
+
+-- per-event lines (phase changes, hold summary, guard, rejected arm): only at
+-- debug log level >= 1 (st.logOn, from ctx.debugLevel each frame; 0 as shipped)
+local function lcEvt(fmt, ...)
+  if st.logOn then lcLog(fmt, ...) end
 end
 
 -- forward gear: D / S* / M* (the game reports "S1" / "M2")
@@ -634,7 +640,7 @@ end
 -- ===========================================================
 local function setPhase(ctx, p, why)
   if st.phase == p then return end
-  lcLog("[LC] %s -> %s why=%s v=%.2fkm/h n=%.0f n*=%.0f T*=%.0fNm cap=%.0fNm trim=%.2f G=%.0f boost=%.1fpsi",
+  lcEvt("[LC] %s -> %s why=%s v=%.2fkm/h n=%.0f n*=%.0f T*=%.0fNm cap=%.0fNm trim=%.2f G=%.0f boost=%.1fpsi",
     st.phase, p, tostring(why), ctx.speedKmh or 0, abs(ctx.rpmMotor or 0), st.nStar, st.tStar, st.capNm,
     st.trim, st.G, tonumber(electrics.values.turboBoost) or 0)
   st.phase, st.why = p, why or "none"
@@ -642,13 +648,17 @@ end
 
 local function holdSummary(ctx, tag)
   local s = st.stat
-  lcLog("[LC] hold %s: t=%.2fs mode=%s n*=%.0f nRef=%.0f n=%.0f T*=%.0f Tff=%.0f cap=%.0f i=%.2f trimMin=%.2f hard=%d "
+  lcEvt("[LC] hold %s: t=%.2fs mode=%s n*=%.0f nRef=%.0f n=%.0f T*=%.0f Tff=%.0f cap=%.0f i=%.2f trimMin=%.2f hard=%d "
     .. "turbMax=%.0frpm whlMax=%.3fm/s bodyMax=%.3fm/s genAvg=%.0fNm ice=%.0fNm iceCap=%.0fNm iceTrim=%.0fNm "
     .. "thr=%.2f boost=%.1fpsi",
     tag, st.holdT, st.mode, st.nStar, st.nRef, st.nReg, st.tStar, st.tFf, st.capNm, st.ratio,
     s.trimMin, st.hardN, s.turbMax, s.whlMax, s.bodyMax, (s.genN > 0) and s.genSum / s.genN or 0,
     st.iceLpf, st.iceCapNm, st.iceTrim, st.iceThr, tonumber(electrics.values.turboBoost) or 0)
 end
+
+-- log line only: through U.faultGuard, so an error in it cannot abort a fire or
+-- an exit (first error = one "ETK854 FAULT:" line, off until resetState)
+local holdSummaryGuarded = holdSummary
 
 local function clearHoldState()
   st.G, st.regenFrac, st.iceThr = 0, 0, 0
@@ -682,7 +692,7 @@ end
 -- skipUnload: brake released, pedal above the ICE output -> seed the
 -- coordinator like a fire instead of unloading.
 local function exitHold(ctx, nextPhase, why, skipUnload)
-  holdSummary(ctx, "exit:" .. tostring(why))
+  holdSummaryGuarded(ctx, "exit:" .. tostring(why))
   local gen = st.mode == "GEN" and st.G > 1
   if gen and skipUnload then
     seedFromShaft(ctx)
@@ -735,7 +745,7 @@ local function enterPreload(ctx)
 end
 
 local function fire(ctx)
-  holdSummary(ctx, "fire")
+  holdSummaryGuarded(ctx, "fire")
   seedFromShaft(ctx)
   clearHoldState()
   st.unloadT, st.assistOn = 0, false
@@ -785,7 +795,7 @@ function M.arm(ctx, src)
   if not ok then
     st.reason = why
     if src == "manual" then msg(why, 3) end
-    lcLog("[LC] arm rejected (%s): %s gear=%s v=%.2f", src, why, tostring(electrics.values.gear), ctx.speedKmh or 0)
+    lcEvt("[LC] arm rejected (%s): %s gear=%s v=%.2f", src, why, tostring(electrics.values.gear), ctx.speedKmh or 0)
     return false
   end
   resetArmState()
@@ -928,7 +938,7 @@ local function updateGuard(ctx, dt, pedal, brake, kmh, creep)
           and pedal >= LC.GUARD_PEDAL_OUT)
     if on then
       resetSensing()
-      lcLog("[LC] guard on (phase %s) brake=%.2f pedal=%.2f v=%.2f dwell=%.2fs falling=%s",
+      lcEvt("[LC] guard on (phase %s) brake=%.2f pedal=%.2f v=%.2f dwell=%.2fs falling=%s",
         p, brake, pedal, kmh, st.guardDwellT, tostring(falling))
     end
   end
@@ -945,6 +955,7 @@ end
 -- ===========================================================
 function M.updateGFX(ctx, dt)
   if not ctx or not dt or dt <= 0 then return end
+  st.logOn = (ctx.debugLevel or 0) >= 1
   local pedal = ctx.throttleRaw or 0
   local brake = ctx.brakeRaw or 0
   local kmh = ctx.speedKmh or 0
@@ -1001,7 +1012,6 @@ function M.updateGFX(ctx, dt)
   ctx.launchActive = (p == "FIRE")
   ctx.launchHold = hold or unloading
   ctx.launchIceThr = st.iceThr
-  ctx.launchGenNm = st.G
   ctx.launchPumpCapNm = hold and st.tStar or (unloading and st.unloadCap)
                         or (st.guard and st.guardNm or 0)
   ctx.launchTargetRpm = hold and st.nStar or 0
@@ -1095,6 +1105,8 @@ end
 -- Lifecycle
 -- ===========================================================
 local function resetState(ctx)
+  holdSummaryGuarded = U.faultGuard("etk854hybrid.launch").wrap("holdSummary", holdSummary)
+  st.logOn = ctx ~= nil and (ctx.debugLevel or 0) >= 1
   st.phase, st.why, st.reason, st.armSrc, st.armDe = "OFF", "none", "none", "none", nil
   st.autoT, st.activeT = 0, 0
   resetArmState()
@@ -1116,7 +1128,7 @@ local function resetState(ctx)
   st.springRef, st.springNow = nil, 0
   if ctx then
     ctx.launchArmed, ctx.launchReady, ctx.launchActive, ctx.launchHold = false, false, false, false
-    ctx.launchIceThr, ctx.launchGenNm, ctx.launchPumpCapNm, ctx.launchTargetRpm = 0, 0, 0, 0
+    ctx.launchIceThr, ctx.launchPumpCapNm, ctx.launchTargetRpm = 0, 0, 0
     ctx.launchGuardNm, ctx.launchSeedNm = nil, nil
   end
   local ev = electrics.values
@@ -1173,11 +1185,6 @@ function M.initStage2(ctx)
     st.wheelCount, #st.rear, #st.front, st.c, st.tr, mechRatio(), tostring(st.springs ~= nil), st.massKg,
     tostring(LC.GEN_LOAD), tostring(genWanted()), tostring(LC.BRAKE_ASSIST), tostring(LC.GUARD_ENABLE),
     tostring(LC.AUTO_ARM), LC.MARGIN))
-end
-
-function M.reset(ctx)
-  resetState(ctx)
-  M.initStage2(ctx)
 end
 
 -- Live tuning: M.setParam('MARGIN', 0.7). Existing number / boolean LC keys

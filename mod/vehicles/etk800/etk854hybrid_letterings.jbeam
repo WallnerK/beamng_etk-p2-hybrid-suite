@@ -1,0 +1,64 @@
+{
+"etk854hybrid_lettering_hybrid": {
+    "information":{
+        "authors":"Deuflhard",
+        "name":"Hybrid Lettering",
+        "value":45,
+    },
+    "slotType" : "etk800_lettering_85x",
+    "slots2": [
+        ["name",               "allowTypes",           "denyTypes", "default", "description"],
+        ["etk800_lettering_6", ["etk800_lettering_6"], [],          "",        "Trim Lettering"],
+    ],
+    "flexbodies": [
+        ["mesh", "[group]:", "nonFlexMaterials"],
+        ["etk800_logo_R", ["etk800_tailgate"]],
+        ["etk854hybrid_lettering_hybrid", ["etk800_tailgate"]],
+    ],
+},
+"etk854hybrid_lettering_30e": {
+    "information":{
+        "authors":"Deuflhard",
+        "name":"30e Lettering",
+        "value":45,
+    },
+    "slotType" : "etk800_lettering_6",
+    "slots2": [
+        ["name", "allowTypes", "denyTypes", "default", "description"],
+    ],
+    "flexbodies": [
+        ["mesh", "[group]:", "nonFlexMaterials"],
+        ["etk854hybrid_lettering_30e", ["etk800_trunk","etk800_tailgate"]],
+    ],
+},
+"etk854hybrid_lettering_40e": {
+    "information":{
+        "authors":"Deuflhard",
+        "name":"40e Lettering",
+        "value":45,
+    },
+    "slotType" : "etk800_lettering_6",
+    "slots2": [
+        ["name", "allowTypes", "denyTypes", "default", "description"],
+    ],
+    "flexbodies": [
+        ["mesh", "[group]:", "nonFlexMaterials"],
+        ["etk854hybrid_lettering_40e", ["etk800_trunk","etk800_tailgate"]],
+    ],
+},
+"etk854hybrid_lettering_35d": {
+    "information":{
+        "authors":"Deuflhard",
+        "name":"35d Lettering",
+        "value":45,
+    },
+    "slotType" : "etk800_lettering_6",
+    "slots2": [
+        ["name", "allowTypes", "denyTypes", "default", "description"],
+    ],
+    "flexbodies": [
+        ["mesh", "[group]:", "nonFlexMaterials"],
+        ["etk854hybrid_lettering_35d", ["etk800_trunk","etk800_tailgate"]],
+    ],
+},
+}

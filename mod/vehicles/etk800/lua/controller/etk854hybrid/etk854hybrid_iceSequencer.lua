@@ -8,7 +8,10 @@
 --   OFF      K0 open, ignition off
 --   CRANK    K0: E-machine drags the ICE up through a slipping K0 (capacity
 --               control, fill on)
---            STARTER: K0 open, 12 V starter
+--            STARTER: K0 open, CE starter device; stands for the E-machine
+--               turning the ICE behind the open K0 (silent) unless it is a
+--               12 V fallback (starterSoundWanted: failure retry, HV path
+--               down, cold)
 --   SYNC     K0 open, ICE rev-matched onto shaft + offset (idle-governor
 --            reference + inertia feed-forward + integral on the VCU throttle);
 --            after the time budget it engages anyway with K0 slip (SLIP/FORCED)
@@ -21,7 +24,7 @@
 --            open, engine on its own governor; a request re-engages w/o crank
 --   FAULT    internal, published as OFF + etk854hybrid_iceSeqFault
 --
--- Per-frame outputs (ctx): r = K0 ratio (k0Ratio), g = ICE torque share gate
+-- Per-frame outputs (ctx): r = K0 ratio (electrics only), g = ICE torque share gate
 -- (iceShareGate), fill = motor fill gain that cancels the K0 torque at the
 -- shaft (seqFillGain), override = ICE throttle 0..1 (iceThrottleOverride,
 -- nil = torqueCoord throttle). slip = rpmIce - rpmShaft [rpm].
@@ -93,6 +96,10 @@ local P = {
   STARTER_TIMEOUT_MIN_S = 1.5,
   STARTER_TIMEOUT_MAX_S = 3.0,
   STARTER_TIMEOUT_ADD_S = 1.0,
+  -- CE starter sound: 0 = never, 1 = only for a 12 V fallback crank
+  -- (starterSoundWanted), 2 = every STARTER crank (stock)
+  STARTER_SOUND       = 1,
+  STARTER_SOUND_COLD_C = -10,    -- block below this: 12 V cold start
   RETRY_PAUSE_S       = 0.4,
   MAX_RETRIES         = 2,
   FAULT_LOCKOUT_S     = 5,
@@ -242,8 +249,9 @@ local st = {
   r = 0, g = 0, x = 0, t = 0, now = 0,
   override = 0, fill = 0, reserve = 0, crankNm = 120,
   tReq = 0, startUrgent = false, fired = false, fireHoldT = 0, retries = 0,
-  tcap = 0, rI = 0, k0Abort = false, tcapF = 0,
-  starterOn = false, crankT = 0, crankFrames = 0, crankTimeout = P.STARTER_TIMEOUT_MIN_S, pauseT = 0, shiftWaitT = 0,
+  tcap = 0, rI = 0, k0Abort = false, k0AbortWhy = "", tcapF = 0,
+  failWhy = "",         -- last REAL failure retry of this start ("" = none)
+  starterOn = false, starterMuted = false, quietLoad = false, sndBase = nil, crankWhy = "", crankT = 0, crankFrames = 0, crankTimeout = P.STARTER_TIMEOUT_MIN_S, pauseT = 0, shiftWaitT = 0,
   ref = 0, sI = 0, idleEngage = false, syncBlocked = false,
   syncHoldT = 0, syncT = 0, blockedT = 0, stallT = 0, syncTimeoutLogged = false,
   syncBudget = nil,     -- SYNC time budget, set on the first SYNC frame
@@ -260,6 +268,7 @@ local st = {
   startN = 0, stopN = 0, inStart = false,
   ptStarterT = 0,
   logWinT = 0, logN = 0,
+  logEv = false,   -- per-transition event lines on (ctx.debugLevel >= 1)
   m = { rpmIce = 0, rpmSh = 0, slip = 0, slipAV = 0, idle = 800, iMax = 7000,
         Iice = 0.5, dragEst = 40 },
   stats = {},
@@ -307,7 +316,12 @@ local function pv(key)
   return v
 end
 
--- Event log with a hard per-second budget (never flood beamng.log).
+-- Event log with a hard per-second budget (never flood beamng.log). slog:
+-- lines every log keeps (anomalies, diagnostics; the start# / stop# summaries
+-- are plain log calls). elog: the per-transition lines of a normal start /
+-- stop, only at debug log level >= 1 (controller arg debugLogLevel, 0 as
+-- shipped; hybridControl.setDebugLevel(1) or the QA rig raise it) -
+-- tools/parse_iceseq_log.py needs them for its transition table.
 local function slog(fmt, ...)
   if st.now - st.logWinT >= 1 then st.logWinT = st.now; st.logN = 0 end
   st.logN = st.logN + 1
@@ -320,6 +334,10 @@ local function slog(fmt, ...)
   log("I", "etk854hybrid.iceSeq", string.format(fmt, ...))
 end
 
+local function elog(fmt, ...)
+  if st.logEv then slog(fmt, ...) end
+end
+
 -- Ignition / starter through the vehicleController; edge test on the real
 -- device state, so an external ignition change cannot desync us.
 local function setIgn(on)
@@ -329,11 +347,85 @@ local function setIgn(on)
   if mc and mc.setEngineIgnition then mc.setEngineIgnition(on) end
 end
 
-local function setStarter(on)
+-- Starter sound: CE activateStarter plays engineMiscSounds.starterSoundEngine
+-- / -Exhaust and every engine sound-parameter update re-applies starterVolume
+-- / starterVolumeExhaust (setVolumePitchCT with the bank main_gain). A silent
+-- crank zeroes both fields and handles; release cuts the sample (no tail)
+-- and restores the jbeam volumes the way CE applies them.
+local function starterVol(handle, vol, ref)
+  if not handle then return end
+  local sc = st.ice.soundConfiguration
+  local p = type(sc) == "table" and type(sc[ref]) == "table" and sc[ref].params
+  local g = type(p) == "table" and p.main_gain
+  if type(g) == "number" and obj.setVolumePitchCT then
+    obj:setVolumePitchCT(handle, vol, 1, g, 0)
+  else
+    obj:setVolume(handle, vol)
+  end
+end
+
+local function setStarterSound(audible)
+  local snd = st.ice and st.ice.engineMiscSounds
+  if type(snd) ~= "table" or not obj then return end
+  if not st.sndBase or st.sndBase.snd ~= snd then
+    st.starterMuted = false
+    st.sndBase = { snd = snd, e = snd.starterVolume or 1, x = snd.starterVolumeExhaust or 1 }
+  end
+  if audible and not st.starterMuted then return end
+  local b = st.sndBase
+  if audible then
+    if snd.starterSoundEngine then obj:cutSFX(snd.starterSoundEngine) end
+    if snd.starterSoundExhaust then obj:cutSFX(snd.starterSoundExhaust) end
+  end
+  snd.starterVolume = audible and b.e or 0
+  snd.starterVolumeExhaust = audible and b.x or 0
+  starterVol(snd.starterSoundEngine, snd.starterVolume, "engine")
+  starterVol(snd.starterSoundExhaust, snd.starterVolumeExhaust, "exhaust")
+  st.starterMuted = not audible
+end
+
+-- audible: nil/true = starter sound, false = silent crank
+local function setStarter(on, audible)
   local mc = controller.mainController
+  if on then setStarterSound(audible ~= false) end
   if mc and mc.setStarter then mc.setStarter(on) end
+  if not on and st.starterMuted then setStarterSound(true) end
   st.starterOn = on
 end
+
+-- Retry bookkeeping: every retry counts against MAX_RETRIES, but only a
+-- REAL failure (crank timeout, SYNC stall, K0 crank that spun the ICE to
+-- fire speed without a fire) makes the following cranks 12 V fallbacks. A
+-- K0 abort for motor headroom, slip energy (K0 heat) or a drag that never
+-- reached fire speed is the same E-machine start, only later (silent).
+local SILENT_RETRY = { ["k0-abort:headroom"] = true, ["k0-abort:slip-energy"] = true,
+  ["k0-abort:timeout"] = true }
+local function noteRetry(why)
+  st.retries = st.retries + 1
+  if not SILENT_RETRY[why] then st.failWhy = why end
+end
+
+-- 12 V starter sound only where the 12 V starter stands in for the
+-- E-machine: retry after a real failure (failWhy: crank timeout, SYNC
+-- stall, no fire), HV path unavailable (motor without energy / broken, EV
+-- lockout) or a cold block. Every other STARTER crank (P/N, standstill,
+-- shift, slow shaft, motor headroom, K0 heat, the retry after a headroom /
+-- K0-heat abort) is the E-machine behind the open K0.
+-- Returns audible, class.
+local function starterSoundWanted(ctx, failWhy)
+  if P.STARTER_SOUND <= 0 then return false, "off" end
+  if P.STARTER_SOUND >= 2 then return true, "stock" end
+  if failWhy and failWhy ~= "" then return true, "retry" end
+  local motor = st.motor
+  if not motor or motor.isDisabled or motor.isBroken or (ctx and ctx.evLockoutActive) then
+    return true, "hv"
+  end
+  local th = st.ice and st.ice.thermals
+  local blockC = th and th.engineBlockTemperature
+  if type(blockC) == "number" and blockC < P.STARTER_SOUND_COLD_C then return true, "cold" end
+  return false, "emachine"
+end
+M.starterSoundWanted = starterSoundWanted
 
 -- On every exit of the governor phases. CE reset zeroes idleAVOverwrite but
 -- NOT maxIdleThrottleOverwrite.
@@ -481,7 +573,7 @@ local function resetStartStats()
   s.fireMs, s.syncMs, s.lockMs, s.blendMs = 0, 0, 0, 0
   s.slipAtKiss, s.slipAtLock = nil, nil
   s.maxDev, s.maxDevAch, s.motorSat, s.syncT0, s.blendT0 = 0, 0, false, nil, nil
-  s.engageMode = nil
+  s.engageMode, s.ovCutMs = nil, 0
   if st.motor then st.motor.etkShaftRateMax = 0 end
 end
 
@@ -505,7 +597,7 @@ local function logStartSummary(ctx, fault)
     syncMs = s.syncMs, lockMs = s.lockMs, blendMs = s.blendMs, totalMs = total,
     slipAtKiss = s.slipAtKiss, slipAtLock = s.slipAtLock, eEventJ = st.eEvent,
     maxShaftDevNm = s.maxDev, maxShaftDevAchNm = s.maxDevAch, maxShaftRate = rateMax,
-    motorSat = s.motorSat,
+    motorSat = s.motorSat, ovCutMs = s.ovCutMs,
     retries = st.retries, fault = fault or st.seqFault,
   }
 end
@@ -519,7 +611,7 @@ local function recordFire(ctx)
   -- iceFireMs persists
   electrics.values.etk854hybrid_iceRestartMs = ms
   electrics.values.etk854hybrid_iceFireMs = ms
-  slog("[ICESEQ] fire type=%s rpmIce=%.0f after %.0fms", st.variant, st.m.rpmIce, ms)
+  elog("[ICESEQ] fire type=%s rpmIce=%.0f after %.0fms", st.variant, st.m.rpmIce, ms)
 end
 
 -- ===========================================================
@@ -527,7 +619,7 @@ end
 -- ===========================================================
 local function enter(newState, why)
   local m = st.m
-  slog("[ICESEQ] %s->%s var=%s prof=%s why=%s rpmIce=%.0f rpmSh=%.0f slip=%.0f r=%.2f g=%.2f dt=%.2fs",
+  elog("[ICESEQ] %s->%s var=%s prof=%s why=%s rpmIce=%.0f rpmSh=%.0f slip=%.0f r=%.2f g=%.2f dt=%.2fs",
     st.state, newState, st.variant, st.prof, why or "", m.rpmIce, m.rpmSh, m.slip, st.r, st.g, st.t)
   st.state = newState
   st.t = 0
@@ -585,6 +677,7 @@ end
 local function beginCrankStarter(ctx, why)
   enter("CRANK", why)
   st.variant = "STARTER"
+  st.crankWhy = why or ""
   st.crankT, st.crankFrames, st.crankTimeout, st.pauseT = 0, 0, P.STARTER_TIMEOUT_MIN_S, 0
   st.fireHoldT = 0
   st.override, st.fill = 0, 0
@@ -742,7 +835,7 @@ local function openStart()
   rearmThrottleKill()
   st.variant = "NONE"   -- entry logs must not show the last start's variant
   st.tReq = st.now
-  st.eEvent, st.retries = 0, 0
+  st.eEvent, st.retries, st.failWhy = 0, 0, ""
   st.seqFault = "none"
   st.fired = false
   st.startN = st.startN + 1
@@ -826,8 +919,9 @@ local function stCrankK0(ctx, dt)
       if st.fired then
         beginSync(ctx, "fired-after-abort")
       elseif (st.ice.outputAV1 or 0) < P.STARTER_ENGAGE_FRAC * starterMaxAV() then
-        st.retries = st.retries + 1
-        beginCrankStarter(ctx, "k0-abort")
+        local why = "k0-abort:" .. st.k0AbortWhy
+        noteRetry(why)
+        beginCrankStarter(ctx, why)
       end
     end
     return
@@ -839,10 +933,12 @@ local function stCrankK0(ctx, dt)
     local tcapMax = min(st.crankNm, headroom)
     local why = nil
     if tcapMax < P.CRANK_MIN_NM then why = "headroom"
-    elseif st.t > pv("crankMaxS") then why = "timeout"
+    elseif st.t > pv("crankMaxS") then
+      -- spun to fire speed without a fire = no fire; below it the drag was short
+      why = (m.rpmIce >= P.FIRE_FRAC * m.idle) and "nofire" or "timeout"
     elseif st.eEvent > P.SLIP_EVENT_J then why = "slip-energy" end
     if why then
-      st.k0Abort = true
+      st.k0Abort, st.k0AbortWhy = true, why
       slog("[ICESEQ] K0 crank abort (%s) rpmIce=%.0f tcap=%.0f eEvent=%.0fJ", why, m.rpmIce, st.tcap, st.eEvent)
       return
     end
@@ -893,8 +989,11 @@ local function stCrankStarter(ctx, dt)
   if not st.starterOn then
     -- still spinning down above the starter window: VC would refuse it
     if (ice.outputAV1 or 0) < P.STARTER_ENGAGE_FRAC * starterMaxAV() then
+      local audible, cls = starterSoundWanted(ctx, st.failWhy)
       setIgn(true)
-      setStarter(true)
+      setStarter(true, audible)
+      slog("[ICESEQ] starter crank (%s) sound=%s retry=%d fail=%s", st.crankWhy, cls, st.retries,
+        st.failWhy ~= "" and st.failWhy or "none")
       st.crankT, st.crankFrames, st.crankTimeout = 0, 0, P.STARTER_TIMEOUT_MIN_S
     end
     return
@@ -914,7 +1013,7 @@ local function stCrankStarter(ctx, dt)
   end
   if st.crankT > st.crankTimeout then
     setStarter(false)
-    st.retries = st.retries + 1
+    noteRetry("crank-timeout")
     if st.retries > P.MAX_RETRIES then beginFault(ctx, "CRANK_FAIL"); return end
     st.pauseT = P.RETRY_PAUSE_S
     slog("[ICESEQ] crank timeout %.2fs rpmIce=%.0f - retry %d", st.crankTimeout, m.rpmIce, st.retries)
@@ -968,6 +1067,14 @@ local function syncTrack(ctx, dt)
     st.sI = clamp(st.sI + P.SYNC_KI * err * dt, P.SYNC_I_MIN, thrMax)
   end
   st.override = clamp(ff + st.sI, 0, thrMax)
+  -- overrun (the shaft fell away under the ICE, e.g. an upshift mid-SYNC):
+  -- the feed-forward alone keeps the free ICE accelerating with the shaft and
+  -- the gap never closes; no fuel until it is back within the tolerance (the
+  -- integral keeps running: freezing it raises the slip at the kiss)
+  if err < -pv("syncTol") then
+    st.override = 0
+    st.stats.ovCutMs = (st.stats.ovCutMs or 0) + dt * 1000
+  end
   st.idleEngage = idleEngage
   st.syncBlocked = (not idleEngage) and (m.rpmSh + off > ceilRpm)
   return rpmT, idleEngage, st.syncBlocked
@@ -981,7 +1088,7 @@ local function stSync(ctx, dt)
   if st.stallT >= P.STALL_S then
     clearIdleOverwrite()
     if st.retries < P.MAX_RETRIES then
-      st.retries = st.retries + 1
+      noteRetry("sync-stall")
       beginCrankStarter(ctx, "sync-stall")
     else
       beginFault(ctx, "SYNC_STALL")
@@ -1111,7 +1218,6 @@ local function stEngage(ctx, dt)
     st.stats.slipAtLock = m.slip
     local ms = (st.now - st.tReq) * 1000
     st.stats.lockMs = ms
-    ctx.iceLockMs = ms
     electrics.values.etk854hybrid_iceLockMs = ms
     beginBlend(ctx, 0, "locked")
   end
@@ -1145,7 +1251,6 @@ end
 local function stOn(ctx, dt)
   st.r, st.g, st.fill, st.override = 1, 1, 1, nil
   st.onElapsed = st.onElapsed + dt
-  ctx.iceReleaseBlocked = false
   if st.stallT >= P.STALL_S or st.ice.isDisabled or st.ice.isStalled then
     beginRelease(ctx, "EMERGENCY", "OPEN", "stall")
     return
@@ -1154,7 +1259,6 @@ local function stOn(ctx, dt)
     local prof = ctx.releaseProfile or "NORMAL"
     -- a NORMAL release may not dump torque the motor cannot take over
     if prof == "NORMAL" and (ctx.torqueTargetNm or 0) > P.RELEASE_BLOCK_FRAC * (ctx.motorCapNm or 0) then
-      ctx.iceReleaseBlocked = true
       return
     end
     beginRelease(ctx, prof, "TORQUE", "withdrawn")
@@ -1186,7 +1290,7 @@ local function stRelease(ctx, dt)
       if overrun or st.zeroT >= P.RELEASE_ZERO_S or st.t >= P.RELEASE_TORQUE_TIMEOUT_S then
         st.relPhase = "OPEN"
         st.stop.openT0 = st.now
-        slog("[ICESEQ] RELEASE TORQUE->OPEN iceMeas=%.0fNm overrun=%s", st.iceMeas, tostring(overrun))
+        elog("[ICESEQ] RELEASE TORQUE->OPEN iceMeas=%.0fNm overrun=%s", st.iceMeas, tostring(overrun))
       end
     end
     return
@@ -1639,10 +1743,7 @@ local function writeOutputs(ctx)
   ctx.iceIdleEngage = (s == "ENGAGE" and st.engageMode == "IDLE" and not guardFill(ctx))
     or (s == "SYNC" and st.idleEngage) or false
   ctx.iceRelPhase = (s == "RELEASE") and st.relPhase or nil
-  ctx.k0Ratio = st.r
   ctx.iceRpmDev = m.rpmIce
-  ctx.iceSeqFault = st.seqFault
-  ctx.iceStartType = st.variant
   ctx.iceCrankReserveNm = st.reserve
   ctx.iceCrankNmEst = crankNmFor(PROF.COMFORT.crankAlpha)
 end
@@ -1668,10 +1769,17 @@ local function publish(ctx)
   ev.etk854hybrid_iceIgnition          = (st.ice and (st.ice.ignitionCoef or 0) > 0) and 1 or 0
 end
 
+-- Telemetry only (start statistics for the summary line / QA, decoupled-ICE
+-- diagnostics): an error there must never abort a start or a stop. Called
+-- through U.faultGuard: first error = one "ETK854 FAULT:" line, the block stays
+-- off until the next init / reset (resetState builds new guards).
+local diagStats, diagDec = trackStartStats, updateDecDiag
+
 function M.updateGFX(ctx, dt)
   if not ctx then return end
   dt = dt or 0
   st.now = st.now + dt
+  st.logEv = (ctx.debugLevel or 0) >= 1
   if not st.ice then
     writeOutputs(ctx)
     publish(ctx)
@@ -1687,11 +1795,19 @@ function M.updateGFX(ctx, dt)
     fn(ctx, dt)
     st.t = st.t + dt
   end
-  trackStartStats(ctx)
+  diagStats(ctx)
   updateReserve(dt)
   applyStarterGuard(ctx)
+  -- Silent crank: no light dip. CE writes electricalLoadCoef (0.3 at full
+  -- starter load) in powertrain.updateGFX, AFTER the controllers; the
+  -- light customValues read it in electrics.updateGFXSecondStep, between
+  -- the two. Overriding it here (and one frame after the release, which
+  -- still sees CE's last cranking value) hides the dip; 12 V cranks dip.
+  local quiet = st.starterOn and st.starterMuted
+  if quiet or st.quietLoad then electrics.values.electricalLoadCoef = 1 end
+  st.quietLoad = quiet
   writeOutputs(ctx)
-  updateDecDiag(ctx, dt)
+  diagDec(ctx, dt)
   publish(ctx)
 end
 
@@ -1707,14 +1823,19 @@ end
 -- Lifecycle
 -- ===========================================================
 local function resetState(ctx)
+  diagStats = U.faultGuard("etk854hybrid.iceSeq").wrap("trackStartStats", trackStartStats)
+  diagDec = U.faultGuard("etk854hybrid.iceSeq").wrap("updateDecDiag", updateDecDiag)
+  st.logEv = ctx ~= nil and (ctx.debugLevel or 0) >= 1
   st.ice = powertrain and powertrain.getDevice and powertrain.getDevice("mainEngine") or nil
   st.k0 = powertrain and powertrain.getDevice and powertrain.getDevice("clutchK0") or nil
   st.motor = powertrain and powertrain.getDevice and powertrain.getDevice("integratedMotor") or nil
   st.gb = powertrain and powertrain.getDevice and powertrain.getDevice("gearbox") or nil
   clearIdleOverwrite()
+  if st.starterMuted then setStarterSound(true) end
   st.t, st.x, st.override, st.fill, st.reserve = 0, 0, 0, 0, 0
   st.startUrgent, st.fired, st.k0Abort, st.starterOn = false, false, false, false
   st.tcap, st.rI, st.tcapF, st.retries, st.pauseT, st.ptStarterT = 0, 0, 0, 0, 0, 0
+  st.failWhy, st.k0AbortWhy, st.quietLoad = "", "", false
   st.shiftWaitT = 0
   st.ref, st.sI, st.syncHoldT, st.syncT, st.blockedT, st.stallT = 0, 0, 0, 0, 0, 0
   st.lockT, st.abortSlipT, st.zeroT = 0, 0, 0
@@ -1749,8 +1870,7 @@ local function resetState(ctx)
     ctx.iceReq = running
     ctx.iceIdleHold = false
     ctx.releaseProfile = "NORMAL"
-    ctx.iceReleaseBlocked = false
-    ctx.iceFireMs, ctx.iceLockMs = 0, 0
+    ctx.iceFireMs = 0
     writeOutputs(ctx)
     publish(ctx)
   end
@@ -1782,11 +1902,11 @@ function M.initStage2(ctx)
     tostring(k0Model() ~= nil), P.K0_START_POLICY))
 end
 
+-- not called by the VCU (a vehicle reset re-runs init / initStage2); kept for
+-- the offline starter-sound harness
 function M.reset(ctx)
   resetState(ctx)
 end
-
-function M.updateFixedStep(ctx, dt) end
 
 -- Live tuning (not persistent, returns the old value / nil):
 -- M.setParam('CRANK_DRAG_FRAC', 0.6)

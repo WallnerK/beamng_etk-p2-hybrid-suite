@@ -1,0 +1,53 @@
+{
+  "etk854hybrid_chargeflap": {
+    "name": "etk854hybrid_chargeflap",
+    "mapTo": "etk854hybrid_chargeflap",
+    "class": "Material",
+    "Stages": [
+      {
+        "clearCoatFactor": 1,
+        "colorPaletteMap": "/vehicles/common/nullcolormaskR.color.png",
+        "detailNormalMap": "/vehicles/common/orange_peel_n.normal.png",
+        "detailNormalMapStrength": 0.15,
+        "detailScale": [
+          40,
+          40
+        ],
+        "metallicFactor": 1
+      },
+      {},
+      {},
+      {}
+    ],
+    "dynamicCubemap": true,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "translucentBlendOp": "None",
+    "version": 1.5
+  },
+  "etk854hybrid_chargeflap_gap": {
+    "name": "etk854hybrid_chargeflap_gap",
+    "mapTo": "etk854hybrid_chargeflap_gap",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.015,
+          0.015,
+          0.016,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.85
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "translucentBlendOp": "None",
+    "version": 1.5
+  }
+}

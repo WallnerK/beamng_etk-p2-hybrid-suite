@@ -47,7 +47,12 @@ angular.module('beamng.apps')
   const VCU  = "controller.getControllerSafe('hybridControl')"
   const DSE  = "controller.getControllerSafe('driveModes')"
   const AWD  = "controller.getControllerSafe('etk854hybrid_awdMode')"
-  const SUSP = "controller.getControllerSafe('etk854hybrid_adaptiveSusp')"
+  // trailer mode: the front-strut controller, else the rear-spring self-leveling directly (as the
+  // key binding and the cockpit panel); the cell is hidden while neither publishes the channel
+  const TRL  = "local c = controller.getController('etk854hybrid_adaptiveSusp') or " +
+    "controller.getControllerSafe('etk854hybrid_selfLeveling'); c.toggleTrailerMode()"
+  const LVL  = "controller.getControllerSafe('etk854hybrid_selfLeveling')"   // offroad level
+  const HDC  = "controller.getControllerSafe('etk854hybrid_hdc')"            // hill descent control
   const AIR  = "controller.getControllerSafe('etk854hybrid_airCompressor')"   // trailer air supply
   const RAS  = "controller.getControllerSafe('etk854hybrid_rearSteer')"      // rear-axle steering
   const CP   = "controller.getControllerSafe('etk854hybrid_cockpitPanel')"   // centre-screen views + panel
@@ -67,7 +72,20 @@ angular.module('beamng.apps')
 
   // DISPLAY row tooltips (current state is prefixed at runtime)
   const DP_CL_TIP = 'click: next view (AUTO / HYBRID / EFFICIENCY / SPORT / MINIMAL; AUTO follows the driving experience)'
-  const DP_CD_TIP = 'click: next view (ENERGY / MAP / TRAILER; TRAILER only with trailer data)'
+  const DP_CD_TIP = 'click: next view (ENERGY / MAP / TRAILER / OFFROAD; TRAILER only with trailer data, OFFROAD only with the offroad level)'
+
+  // speeds in tooltips follow the game's length unit (UiUnits: game UI global, m/s in)
+  const spd = kmh => {
+    let r = null
+    try { r = window.UiUnits ? window.UiUnits.speed(kmh / 3.6) : null } catch (err) { r = null }
+    return r && typeof r.val === 'number' ? { v: Math.round(r.val), u: r.unit } : { v: Math.round(kmh), u: 'km/h' }
+  }
+  const spdTxt = kmh => { const s = spd(kmh); return s.v + ' ' + s.u }
+  const ofrTip = () => 'Offroad level: body raised on both axles, lowered above ' + spdTxt(140) +
+    ' and raised again below ' + spdTxt(120)
+  const hdcTip = () => 'Hill descent control (offroad level only): below ' + spdTxt(35) +
+    ' on a descent the car holds the speed at which the pedals were released (' + spd(4).v + '-' + spdTxt(30) +
+    ', reverse up to ' + spdTxt(10) + ')'
 
   // ------------------------------------------------------------ action rows
   // cell.kind: 'btn' (default, fires cell.lua) or 'val' (read-only readout)
@@ -75,7 +93,7 @@ angular.module('beamng.apps')
     { id: 'rDe', label: 'DRIVE', cells: [
       { id: 'deC', text: 'COMFORT', lua: VCU + ".setDeMode('COMFORT')", tip: 'Driving Experience COMFORT' },
       { id: 'deE', text: 'ECO PRO', lua: VCU + ".setDeMode('ECO_PRO')", tip: 'Driving Experience ECO PRO' },
-      { id: 'deS', text: 'SPORT',   lua: VCU + ".setDeMode('SPORT')",   tip: 'Driving Experience SPORT (ICE always on, DTC)' }
+      { id: 'deS', text: 'SPORT',   lua: VCU + ".setDeMode('SPORT')",   tip: 'Driving Experience SPORT (ICE always on, DTC, recuperation LOW; DSC OFF: recuperation OFF; 2WD + DSC OFF: SPORT DRIFT)' }
     ] },
     { id: 'rEd', label: 'EV', cells: [
       { id: 'edA', text: 'AUTO',    lua: VCU + ".setEdriveMode('AUTO_EDRIVE')",     tip: 'AUTO EV' },
@@ -88,7 +106,7 @@ angular.module('beamng.apps')
       { id: 'socU', text: '+ 5',      lua: VCU + '.adjustBatteryTargetSoc(5)',  tip: 'Target SOC +5 pp (effective in BATTERY CONTROL)' }
     ] },
     { id: 'rRg', label: 'RECUP', cells: [
-      { id: 'rgO', text: 'OFF',  lua: VCU + ".setRegenLevel('OFF')",  tip: 'Recuperation OFF - sailing allowed' },
+      { id: 'rgO', text: 'OFF',  lua: VCU + ".setRegenLevel('OFF')",  tip: 'Recuperation OFF - sailing allowed (not in SPORT)' },
       { id: 'rgL', text: 'LOW',  lua: VCU + ".setRegenLevel('LOW')",  tip: 'Recuperation LOW' },
       { id: 'rgM', text: 'MED',  lua: VCU + ".setRegenLevel('MED')",  tip: 'Recuperation MED' },
       { id: 'rgH', text: 'HIGH', lua: VCU + ".setRegenLevel('HIGH')", tip: 'Recuperation HIGH - one-pedal' }
@@ -109,7 +127,9 @@ angular.module('beamng.apps')
     { id: 'rCh', label: 'CHASSIS', cells: [
       { id: 'awA', text: 'AWD',     lua: AWD + ".setMode('AWD')",       tip: 'All-wheel drive' },
       { id: 'aw2', text: '2WD',     lua: AWD + ".setMode('2WD')",       tip: 'Rear-wheel drive only' },
-      { id: 'trl', text: 'TRAILER', lua: SUSP + '.toggleTrailerMode()', tip: 'Trailer mode (leveling)', grow: 1.3 },
+      { id: 'trl', text: 'TRAILER', lua: TRL, tip: 'Trailer mode (leveling)', grow: 1.3 },
+      { id: 'ofr', text: 'OFFROAD', lua: LVL + '.toggleOffroad()', tip: 'Offroad level', grow: 1.3 },
+      { id: 'hdc', text: 'HDC', lua: HDC + '.toggle()', tip: 'Hill descent control', grow: 1.1 },
       { id: 'air', text: 'COMPR', lua: AIR + '.toggle()', tip: 'Electric air compressor (trailer air supply) on/off', grow: 1.4 }
     ] },
     // opt: hidden until etk854hybrid_rasSel is a string
@@ -333,8 +353,7 @@ angular.module('beamng.apps')
         if (sv && memo.socBc !== bc) { memo.socBc = bc; sv.style.color = bc ? C.text : C.muted }
         fade('socD', !bc); fade('socU', !bc)
 
-        let soc = num(e.etk854hybrid_batterySoc)
-        if (soc !== null && soc <= 1.5) soc *= 100
+        const soc = num(e.etk854hybrid_batterySoc)
         txt('hdr', 'SOC ' + (soc === null ? '--' : Math.round(soc)) + '%')
 
         // ------------------------------------------------ gearbox row
@@ -384,6 +403,42 @@ angular.module('beamng.apps')
           look('trl', trlOn, C.amber)
           const lvl = e.etk854hybrid_levelState
           tip('trl', BY_ID.trl.tip + (typeof lvl === 'string' && lvl !== '' ? ' - ' + lvl : ''))
+        }
+
+        // offroad level (selfLeveling with offroadLift > 0): lit = armed,
+        // light blue while moving, amber while lowered for speed
+        const ofrRaw = e.etk854hybrid_offroad
+        const hasOfr = typeof ofrRaw === 'string'
+        vis('ofr', hasOfr)
+        if (hasOfr) {
+          const ofr = ofrRaw.toUpperCase()
+          const ofrOn = ofr === 'ON' || ofr === 'RAISING' || ofr === 'SPEED'
+          look('ofr', ofrOn, ofr === 'SPEED' ? C.amber : (ofr === 'RAISING' ? C.blueLt : C.green))
+          const ofrMm = num(e.etk854hybrid_offroadLiftMm)
+          tip('ofr', ofrTip() + ' - ' + ofr + (ofrMm === null ? '' : ', ' + Math.round(ofrMm) + ' mm'))
+        }
+
+        // hill descent control (etk854hybrid_hdc 0 off | 1 armed | 2 controlling, nil = not
+        // fitted), colours as in the cluster, the HUD and on the centre screen: green =
+        // controlling, neutral = armed, unlit "HDC OFF" = switched off by the driver
+        // (etk854hybrid_hdcOff); faded while the offroad level is off (a click then only
+        // shows the hint). The set speed is published only while controlling.
+        const hdcRaw = num(e.etk854hybrid_hdc)
+        const hasHdc = hdcRaw !== null && e.etk854hybrid_hdc !== undefined && hasOfr
+        vis('hdc', hasHdc)
+        if (hasHdc) {
+          const ofrU = ofrRaw.toUpperCase()
+          const ofrOnH = ofrU === 'ON' || ofrU === 'RAISING' || ofrU === 'SPEED'
+          const hdcSet = num(e.etk854hybrid_hdcSetKmh)
+          const hdcOff = (num(e.etk854hybrid_hdcOff) || 0) > 0.5
+          txt('hdc', hdcOff ? 'HDC OFF' : 'HDC')
+          look('hdc', hdcRaw >= 0.5, hdcRaw >= 1.5 ? C.green : C.muted)
+          fade('hdc', !ofrOnH)
+          tip('hdc', hdcTip() + ' - ' + (hdcRaw >= 1.5
+            ? 'ACTIVE, set ' + (hdcSet === null ? '--' : spdTxt(hdcSet))
+            : (hdcRaw >= 0.5 ? 'STANDBY' : (!ofrOnH ? 'OFF - needs the offroad level on'
+              : (e.etk854hybrid_hdcReason === 'fault' ? 'OFF - system fault'
+              : (hdcOff ? 'OFF, switched off - click: on' : 'OFF at this speed (above ' + spdTxt(60) + ')'))))))
         }
 
         // compressor: lit = on (green idle / light blue pumping / amber LOW),

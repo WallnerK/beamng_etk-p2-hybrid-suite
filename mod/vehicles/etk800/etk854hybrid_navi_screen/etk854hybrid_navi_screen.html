@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <title>ETK 854 ActiveHybrid - energy flow</title>
   <!--
-    ETK 854 ActiveHybrid centre screen (energy flow, trailer page, cockpit panel layers).
+    ETK 854 ActiveHybrid centre screen (energy flow, trailer page, offroad page, charging card,
+    cockpit panel layers).
     Loaded by the stock beamNavigator controller "etk800_navi" into "@etk800_screen" at
     512 x 256 (part etk854hybrid_navi_energyflow). JS entry points, stubbed / buffered in the
     head script so no call hits an undefined function before the page scripts have run:
@@ -14,7 +15,9 @@
       map.setData(m)          once (road network), kept for the MAP view
       map.setBootscreenImage  ignored
     Desktop browser: runs a demo; #demo=<state> pins one state
-    (trailer / trailersway / trailerpush / trailertail / trailerpark for the trailer page).
+    (trailer / trailersway / trailerpush / trailertail / trailerpark for the trailer page,
+    offroad / offroadclimb / offroadspeed / offroadhdc / offroadtrl for the offroad page,
+    charging / chargingstart / chargingdone for the charging card of the charge port part).
   -->
   <script>
     (function () {
@@ -75,7 +78,7 @@
   <text id="phTxt" class="b" x="56" y="47.3" font-size="10.5" letter-spacing="1.3" text-anchor="middle" fill="#8cc8ff">READY</text>
   <text id="modeTxt" x="336" y="47.5" font-size="10" letter-spacing="0.9" text-anchor="end" fill="#8b95a5">COMFORT &#183; AUTO EV</text>
 
-  <!-- energy-flow page (left area); hidden while the trailer page is shown -->
+  <!-- energy-flow page (left area); hidden while the trailer or the offroad page is shown -->
   <g id="flowPage">
   <!-- body -->
   <path d="M50 66 H296 Q318 66 320 90 V142 Q318 166 296 166 H50 Q28 166 26 142 V90 Q28 66 50 66 Z"
@@ -226,6 +229,77 @@
     </g>
   </g>
 
+  <!-- ======================= offroad page (left area) ======================= -->
+  <!-- replaces the energy flow while the offroad level is armed or the OFFROAD view is
+       selected (rules in the script); only with the offroad level fitted (orf key).
+       Visibility via wrapper opacity only; the car icons turn through their transform. -->
+  <g id="orfPage" opacity="0">
+    <!-- inclinometer: pitch (side view, front at left) and roll (rear view) -->
+    <g font-size="9" letter-spacing="1" text-anchor="middle" fill="#8b95a5">
+      <text x="48" y="66">PITCH</text>
+      <text x="134" y="66">ROLL</text>
+    </g>
+    <g fill="#0b0e13" stroke="#2a3140" stroke-width="1.4">
+      <circle cx="48" cy="104" r="30"/>
+      <circle cx="134" cy="104" r="30"/>
+    </g>
+    <path d="M20 104 H76 M106 104 H162" fill="none" stroke="#1c222c" stroke-width="1" stroke-dasharray="3 3"/>
+    <!-- ticks at 0 / 15 / 30 deg on both sides -->
+    <path d="M18 104L12 104 M19 96.2L15.2 95.2 M19 111.8L15.2 112.8 M22 89L18.6 87 M22 119L18.6 121
+             M78 104L84 104 M77 96.2L80.8 95.2 M77 111.8L80.8 112.8 M74 89L77.4 87 M74 119L77.4 121
+             M104 104L98 104 M105 96.2L101.2 95.2 M105 111.8L101.2 112.8 M108 89L104.6 87 M108 119L104.6 121
+             M164 104L170 104 M163 96.2L166.8 95.2 M163 111.8L166.8 112.8 M160 89L163.4 87 M160 119L163.4 121"
+          fill="none" stroke="#394150" stroke-width="1.2"/>
+    <!-- pitch: + = nose up = rotate(+deg) (front at left) -->
+    <g id="oPCar" transform="rotate(0 48 104)" stroke="#8cc8ff" stroke-width="1.3">
+      <path d="M27 108 V103 Q27 100 30 100 L37 99 L43 93 H62 Q64 93 65 95 L68 99 Q69 100 69 103 V108 Z" fill="#101722"/>
+      <path d="M44 95 H61" fill="none" stroke-width="1" opacity="0.5"/>
+      <circle cx="35.5" cy="108.5" r="4.2" fill="#0b0e13"/>
+      <circle cx="60.5" cy="108.5" r="4.2" fill="#0b0e13"/>
+    </g>
+    <!-- roll: + = right side down = rotate(+deg) (seen from behind) -->
+    <g id="oRCar" transform="rotate(0 134 104)" stroke="#8cc8ff" stroke-width="1.3">
+      <path d="M121 99 L125 91 Q125.5 90 127 90 H141 Q142.5 90 143 91 L147 99 Z" fill="#101722"/>
+      <path d="M116 110 V101 Q116 99 118 99 H150 Q152 99 152 101 V110 Z" fill="#101722"/>
+      <rect x="117" y="109" width="6" height="7" rx="1.5" fill="#0b0e13"/>
+      <rect x="145" y="109" width="6" height="7" rx="1.5" fill="#0b0e13"/>
+    </g>
+    <g class="b" font-size="14" text-anchor="middle" fill="#e6ebf2">
+      <text id="oPV" x="48" y="152">--</text>
+      <text id="oRV" x="134" y="152">--</text>
+    </g>
+
+    <!-- drive torque split at the transfer case, front at left -->
+    <text x="10" y="170" font-size="8.5" letter-spacing="1" fill="#8b95a5">DRIVE TORQUE</text>
+    <rect x="10" y="175" width="176" height="6" rx="3" fill="#161b23"/>
+    <rect id="oTqF" x="10" y="175" width="0" height="6" rx="3" fill="#8cc8ff"/>
+    <rect id="oTqR" x="186" y="175" width="0" height="6" rx="3" fill="#2b8bff"/>
+    <g class="b" font-size="10" fill="#8b95a5">
+      <text id="oTqFV" x="10" y="194">FRONT --</text>
+      <text id="oTqRV" x="186" y="194" text-anchor="end">REAR --</text>
+    </g>
+
+    <!-- data rows: labels left, values right-aligned (as the trailer page) -->
+    <g font-size="9" letter-spacing="1" fill="#8b95a5">
+      <text id="olLv" x="196" y="70">LEVEL</text>
+      <text id="olMm" x="196" y="88">BODY LIFT</text>
+      <text id="olDl" x="196" y="106">REAR LOCK</text>
+      <text id="olCl" x="196" y="124">CENTRE</text>
+      <text id="olSf" x="196" y="142">STEERING</text>
+      <text id="olSr" x="196" y="160">REAR STEER</text>
+      <text id="olHd" x="196" y="178" opacity="0">HILL DESCENT</text>
+    </g>
+    <g class="b" font-size="11" text-anchor="end" fill="#e6ebf2">
+      <text id="ovLv" x="338" y="70">--</text>
+      <text id="ovMm" x="338" y="88">--</text>
+      <text id="ovDl" x="338" y="106">--</text>
+      <text id="ovCl" x="338" y="124">--</text>
+      <text id="ovSf" x="338" y="142">--</text>
+      <text id="ovSr" x="338" y="160">--</text>
+      <text id="ovHd" x="338" y="178" opacity="0">--</text>
+    </g>
+  </g>
+
   <!-- =========================== right panel ============================ -->
   <rect x="344" y="34" width="1" height="216" fill="#1c222c"/>
   <text x="352" y="44" font-size="9.5" letter-spacing="1.4" fill="#8b95a5">BATTERY</text>
@@ -274,6 +348,46 @@
     <rect x="0" y="0" width="512" height="256" fill="#05070a"/>
     <text id="sbTitle" class="b" x="256" y="122" font-size="16" letter-spacing="3" text-anchor="middle" fill="#8b95a5">HYBRID SYSTEM</text>
     <text id="sbSub" x="256" y="142" font-size="11" letter-spacing="1.6" text-anchor="middle" fill="#5d6778">STANDBY</text>
+  </g>
+
+  <!-- charging card (charge port part): covers the page while a charging session at a charging
+       station runs or is complete (xc 1..3, car switched off); texts / bar set by applyCharge() -->
+  <g id="chgCard" opacity="0">
+    <rect x="0" y="0" width="512" height="256" fill="#05070a"/>
+    <text id="cTitle" class="b" x="10" y="19" font-size="12" letter-spacing="1.6" fill="#e6ebf2">CHARGING</text>
+    <rect id="cUnder" x="10" y="23" width="64" height="1.6" fill="#2ad99c"/>
+    <text x="92" y="19" font-size="10" letter-spacing="1.2" fill="#5d6778">HIGH-VOLTAGE BATTERY</text>
+    <text id="cClock" class="b" x="502" y="19" font-size="12" text-anchor="end" fill="#e6ebf2"></text>
+    <rect x="8" y="28" width="496" height="1" fill="#1c222c"/>
+    <!-- charging plug (connector, prongs, cable) with a bolt -->
+    <g id="cPlug" fill="none" stroke="#2ad99c" stroke-width="2.4" stroke-linejoin="round">
+      <rect x="51" y="54" width="6" height="18" rx="2" fill="#0b0e13"/>
+      <rect x="71" y="54" width="6" height="18" rx="2" fill="#0b0e13"/>
+      <path d="M38 72 H90 V102 Q90 118 76 126 V136 H52 V126 Q38 118 38 102 Z" fill="#101722"/>
+      <path d="M64 136 V150 Q64 166 80 170 H96" stroke-linecap="round"/>
+    </g>
+    <polygon id="cBolt" points="68,78 53,101 62,101 58,121 75,96 66,96 70,78" fill="#2ad99c"/>
+    <text id="cState" class="b" x="64" y="196" font-size="11" letter-spacing="1.6" text-anchor="middle" fill="#2ad99c">CHARGING</text>
+    <rect x="132" y="38" width="1" height="164" fill="#1c222c"/>
+
+    <text x="148" y="52" font-size="9.5" letter-spacing="1.4" fill="#8b95a5">STATE OF CHARGE</text>
+    <text class="b" x="148" y="96" font-size="40" fill="#e6ebf2"><tspan id="cSoc">--</tspan><tspan font-size="18" dx="1">%</tspan></text>
+    <text x="504" y="52" font-size="9.5" letter-spacing="1.4" text-anchor="end" fill="#8b95a5">TARGET</text>
+    <text id="cTgtV" class="b" x="504" y="96" font-size="20" text-anchor="end" fill="#e6ebf2">--</text>
+    <rect x="148" y="106" width="356" height="10" rx="5" fill="#161b23"/>
+    <rect id="cBar" x="148" y="106" width="0" height="10" rx="5" fill="url(#nSoc)"/>
+    <rect id="cTip" x="148" y="106" width="0" height="10" rx="3" fill="#2ad99c" opacity="0"/>
+    <rect id="cTgt" x="502" y="102" width="2" height="18" fill="#e6ebf2" opacity="0"/>
+
+    <text x="148" y="146" font-size="9.5" letter-spacing="1.4" fill="#8b95a5">CHARGING POWER</text>
+    <text id="cKw" class="b" x="148" y="171" font-size="20" fill="#e6ebf2">--</text>
+    <text id="cEtaL" x="290" y="146" font-size="9.5" letter-spacing="1.4" fill="#8b95a5">TIME REMAINING</text>
+    <text id="cEta" class="b" x="290" y="171" font-size="20" fill="#e6ebf2">--</text>
+    <text x="504" y="146" font-size="9.5" letter-spacing="1.4" text-anchor="end" fill="#8b95a5">CHARGED BY</text>
+    <text id="cEnd" class="b" x="504" y="171" font-size="20" text-anchor="end" fill="#e6ebf2">--</text>
+
+    <rect x="8" y="202" width="496" height="1" fill="#1c222c"/>
+    <text id="cHint" x="148" y="226" font-size="10" letter-spacing="0.8" fill="#8b95a5">--</text>
   </g>
 </svg>
 <script src="etk854hybrid_navi_screen.js"></script>

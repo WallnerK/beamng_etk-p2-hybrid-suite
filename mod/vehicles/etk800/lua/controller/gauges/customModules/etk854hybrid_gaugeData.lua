@@ -3,8 +3,13 @@
 -- add it with fileName "gauges/customModules/etk854hybrid_gaugeData" and no
 -- custom name (genericGauges resolves custom modules by that path).
 -- Contract as the stock modules: init / reset / updateGFX (every frame) /
--- setupGaugeData(props, once) / updateGaugeData(m, per UI push while seated).
+-- setupGaugeData(props, htmlTexture, once) / updateGaugeData(m, per UI push while seated).
 -- Also getEnergyInfo() (screenData), resetTripComputer(), setOption() (tests).
+-- Units: genericGauges sends setup() once at spawn; this module re-reads the game's unit
+--   settings every units.refreshS (at once after settingsChanged) and sends a changed set
+--   to the page as a units-only setup(), so the cluster follows the options like the centre
+--   screen. Needs the htmlTexture handle of setupGaugeData; without it units stay as spawned.
+--   A failing push is logged once (ETK854 FAULT) and not repeated until the next spawn.
 --
 -- Electrics, every frame: etk854hybrid_tachoRpm (rpm / READY 0 / OFF -500),
 --   _dscLamp (qualified DSC lamp), _dse* diagnostics, _gearActual, _gearHint,
@@ -100,6 +105,19 @@ local obc = {
 }
 
 local hint = {actual = nil, shown = 0, t = 0}
+
+-- live cluster units: tex = htmlTexture of the cluster (nil = no cluster page: no push),
+-- sent = the unit set the page has
+local units = {
+  tex = nil,
+  t = 0,
+  refreshS = 2, -- s, as UNIT_REFRESH_S of etk854hybrid_screenData
+  fault = false,
+  sent = {},
+  keys = {"uiUnitLength", "uiUnitTemperature", "uiUnitConsumptionRate", "uiUnitVolume", "uiUnitPressure"},
+  -- defaults as genericGauges.initSecondStage
+  def = {uiUnitLength = "metric", uiUnitTemperature = "c", uiUnitConsumptionRate = "metric", uiUnitVolume = "l", uiUnitPressure = "bar"}
+}
 
 -- mutable state in one table (upvalue limit)
 local st = {
@@ -640,6 +658,49 @@ local function updateGearHint(dt)
   ev.etk854hybrid_gearHint = hint.shown
 end
 
+-- ---------------------------------------------------------- live units
+-- Copies the game's unit settings into units.sent; true when one changed.
+local function readUnits()
+  if not (settings and settings.getValue) then
+    return false
+  end
+  local changed = false
+  local sent, keys, def = units.sent, units.keys, units.def
+  for i = 1, #keys do
+    local k = keys[i]
+    local v = settings.getValue(k) or def[k]
+    if sent[k] ~= v then
+      sent[k] = v
+      changed = true
+    end
+  end
+  return changed
+end
+
+local function updateUnits(dt)
+  local u = units
+  if not u.tex or u.fault then
+    return
+  end
+  u.t = u.t + dt
+  if u.t < u.refreshS then
+    return
+  end
+  u.t = 0
+  if readUnits() then
+    local ok, err = pcall(u.tex.callJS, u.tex, "setup", u.sent)
+    if not ok then
+      u.fault = true
+      log("E", "etk854hybrid_gaugeData", "ETK854 FAULT: cluster unit update failed, the cluster keeps its last units: " .. tostring(err))
+    end
+  end
+end
+
+-- vehicle main.lua onSettingsChanged -> controller.settingsChanged(): check on the next frame
+local function settingsChanged()
+  units.t = units.refreshS
+end
+
 -- ------------------------------------------------------------ contract
 -- Transient display state, restarted on spawn and on R (= reset). The learned
 -- consumption, the DSE wheel groups / gate proxy (tractionControl.reset only
@@ -671,6 +732,7 @@ local function init(jbeamData)
   obc.fuelL, obc.fuelCapL = -1, 0
   obc.instL100, obc.instLh, obc.instMode, obc.instBar = -1, 0, "ev", 0
   publishFuel(electrics.values)
+  units.tex, units.t, units.fault = nil, 0, false
 end
 
 local function updateGFX(dt)
@@ -690,15 +752,21 @@ local function updateGFX(dt)
   end
   updateDse(dt)
   updateGearHint(dt)
+  updateUnits(dt)
 end
 
-local function setupGaugeData(props)
+-- htmlTexture: the cluster's texture handle (second argument of the stock genericGauges)
+local function setupGaugeData(props, htmlTexture)
   props = props or {}
   st.wantRange = props.range or false
   st.wantScale = props.scale or false
   st.wantGear = props.gear or false
   st.wantFuel = props.fuel or false
   refreshIcePeak()
+  -- baseline = the units genericGauges sends with its own setup() right after this call
+  units.tex = (type(htmlTexture) == "table" and type(htmlTexture.callJS) == "function") and htmlTexture or nil
+  units.t, units.fault = 0, false
+  readUnits()
 end
 
 local function updateGaugeData(m)
@@ -778,6 +846,7 @@ M.init = init
 M.reset = resetTransient
 M.setOption = setOption
 M.updateGFX = updateGFX
+M.settingsChanged = settingsChanged
 M.setupGaugeData = setupGaugeData
 M.updateGaugeData = updateGaugeData
 M.getEnergyInfo = getEnergyInfo

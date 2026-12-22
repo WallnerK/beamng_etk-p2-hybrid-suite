@@ -17,7 +17,16 @@
 --   etk854hybrid_torqueCoord   jerk-limited drive torque, ICE/motor split, fill
 --   etk854hybrid_launchControl launch control + brake-throttle guard
 --   etk854hybrid_creep         EV creep / virtual idle (ctx.creepIdleRpm / creepAvail)
+--   etk854hybrid_cruiseRegen   cruise control speed hold by recuperation (ctx.cr.w / .dec
+--                              replace the lift-off level, .sailBlock / .sailExit)
+--   etk854hybrid_hillDescent   hill descent control with the offroad level (ctx.hdc.w / .dec
+--                              replace the lift-off level after the cruise hold, .own: creep
+--                              floor off, no sail, no one-pedal; .fric = wheel brakes at
+--                              physics rate through updateWheelsIntermediate)
 -- Without sequencer or coordinator ctx.seqFailsafe drives ICE on, K0 closed.
+-- Run-time errors: sport index, sailing, launch control, EV creep, the cruise hold, the hill
+-- descent control and the inertia absorber budget are called through fault guards (see "Runtime
+-- fault containment"); the sequencer and the coordinator are not.
 --
 -- Trailer stability (etk854hybrid_trailerStab) is read as requests only:
 -- ctx.tsaTorqueMode / tsaTorqueRec / tsaFreeze, brake = max(driver, request), no lift-off
@@ -58,6 +67,11 @@ local ctx = {
   regenLevelIdx = 3,
   regenLevelOrder = { "OFF", "LOW", "MED", "HIGH" },
   regenAllowsSail = false,
+  -- automatic level in SPORT (ctx.autoRegen): active target nil / "SPORT" /
+  -- "DSC_OFF" / "DRIFT", the driver's level from before SPORT, SPORT DRIFT label
+  regenAuto = nil,
+  regenUserIdx = nil,
+  sportDrift = false,
 
   -- written by etk854hybrid_launchControl every frame; launchArmed/Ready/Active:
   -- iceSequencer forces the ICE on; launchHold / launchGuardNm: torqueCoord
@@ -80,9 +94,22 @@ local ctx = {
   -- above the 80 % spawn SOC, so the mode visibly charges a fresh car
   batteryTargetSoc = 0.90,
 
+  -- start-up selection and mode memory ("Start-up selection and mode memory"):
+  -- booted = M.init ran before in this Lua state (a later M.init is a vehicle
+  -- reset); start = the start-up selection read in M.init
+  -- { de, ev, regenIdx, soc, key, cfg }; out = serialize result holder;
+  -- qaMemory = M.setQaModeMemory(true): memory also with the QA rig (its own test)
+  mem = { booted = false, start = nil, out = nil, qaMemory = false },
+
   modules = {},
 }
 
+-- Debug log level (ctx.debugLevel): controller arg debugLogLevel (0 as
+-- shipped), M.setDebugLevel, and at least 1 with the QA rig on the vehicle.
+--   0  init lines, ICE start# / stop# summaries, warnings, faults, diagnostics
+--   1  + ctx.dbg(1) lines and the per-event lines of the modules (sequencer
+--      transitions, sport index bands, launch phases)
+--   2+ periodic diagnostics
 ctx.dbg = function(tier, tag, msg)
   if tier <= ctx.debugLevel then
     log("I", "etk854hybrid." .. tag, msg)
@@ -202,8 +229,8 @@ local MOTOR_EFFICIENCY = 0.94   -- matches electricalEfficiency in the jbeam
 -- A drive-feel limit (full load builds up like a production hybrid), not
 -- driveline protection; torqueCoord trims the E-machine share first.
 -- cap = base + capBonusNm; base: ECU part section etk854hybridSystemCap.baseNm,
--- else controller arg systemTorqueCapNm, else this. K0 (1150 Nm) and lock-up
--- (1520 Nm) are rated above every cap, so the VCU is the only limiter.
+-- else controller arg systemTorqueCapNm, else this. K0 (1150 Nm)
+-- carries the engine torque only (max 887 Nm), never the sum; lock-up (1520) > every cap.
 local SYSTEM_TORQUE_CAP_DEFAULT_NM = 680   -- [Nm]
 
 -- ===========================================================
@@ -331,6 +358,11 @@ local RGN = {
   LOCKUP_RATE_UP      = 3.0,
   LOCKUP_RATE_DN      = 6.0,
   LOCKUP_ICE_RPM_FRAC = 1.25,   -- K0 closed: lock only above idle * this
+  -- K0 closed and the 8HP's ICE guard set (etk854hybrid_lockIceGuard 1: turbine rpm
+  -- below its release point, in a held gear predicted 0.4 s ahead; 2: its hard
+  -- stall guard, released at once): no regen lock-up, released at this rate [1/s]
+  -- (8HP: same rate)
+  LOCKUP_RATE_DN_ICE  = 20.0,
   -- one-pedal friction blend + standstill hold
   ASSIST_RATE_UP   = 2.0,
   ASSIST_RATE_DN   = 4.0,
@@ -356,20 +388,42 @@ local RGN = {
   REGEN_SLIP_START = 0.012,
   SLIP_TAU_S       = 0.05,  -- over-slip LPF (wheel speeds jitter ~1 %)
   MEAS_TAU_S       = 0.05,  -- measured converter torque LPF (blend credit)
+  -- Transient credit: while the brake demand fits the regen capacity, the
+  -- commanded regen is credited ahead of the measured one (engage ramp, LPF,
+  -- downshift dips), so the friction brake does not bridge the gap. Decel lag
+  -- <= XC_MAX_DECEL, speed lost per episode <= XC_DV_MAX (refills at XC_DV_LEAK
+  -- once settled); a gap <= XC_FREE_NM counts as settled and is always credited.
+  XC_MAX_DECEL = 0.60,      -- [m/s^2]
+  XC_DV_MAX    = 0.25,      -- [m/s]
+  XC_DV_TAPER  = 0.10,      -- [m/s] credit fades out over the last part of the budget
+  XC_DV_LEAK   = 0.50,      -- [m/s per s]
+  XC_FREE_NM   = 30,        -- [Nm at the wheels]
+  -- Inertia absorber (power-off upshift, see updateInertiaBudget): share of the stage
+  -- regen budget (regenKw) the E-machine may use; fade when the pedal moves during a
+  -- running upshift [s]
+  INERTIA_KW_FRAC = 1.0,
+  INERTIA_FADE_S  = 0.15,
+  -- Leftover dead band: a friction remainder below DB_LO is dropped, faded back
+  -- in up to DB_HI (continuous); both capped to DB_FRAC of the demand. Brake
+  -- squeal is at full volume from ~20 Nm per wheel.
+  DB_HI_NM = 150,           -- [Nm total]
+  DB_LO_NM = 100,
+  DB_FRAC  = 0.40,
   RATIO_MIN      = 0.5,
   RATIO_MAX      = 40.0,
   RATIO_FALLBACK = 4.0,         -- ~ gear 5 x 3.15
   FINAL_DRIVE    = 3.15,        -- ratio reconstruction from the raw gear ratio
 }
 
--- Recuperation state. One table: updateGFX is close to LuaJIT's 60-upvalue limit.
+-- Recuperation state in one table (one upvalue per function that uses it).
 local _rgn = {
   levelName   = "MED",
   lockupCmd   = 0,      -- own lock-up request 0..1
   assistCmd   = 0,      -- own friction brake request 0..1
   holdLatched = false,  -- one-pedal standstill hold
   targetDecel = 0,      -- [m/s^2]
-  motorNm     = 0,      -- regen torque at the motor shaft
+  motorNm     = 0,      -- driver regen torque at the motor shaft (rate limited)
+  chgNm       = 0,      -- BATTERY CONTROL charge torque on the shaft; not driver regen
   ratio       = 4.0,
   mass        = 1900,   -- [kg]
   wheelR      = 0.33,   -- [m]
@@ -383,6 +437,10 @@ local _rgn = {
   absHoldT    = 0,      -- [s] qualified-ABS hold
   tc          = nil,    -- torque converter device
   tcF         = 0,      -- filtered converter braking torque [Nm]
+  xcDv        = 0,      -- [m/s] transient-credit budget used
+  blendOffT   = 0,      -- [s] raw ABS / DSC / TC flag debounce (blend extras off)
+  inK         = 0,      -- inertia absorber arming 0..1
+  inCut       = true,   -- ... hard cut or K0 guard of this frame (updateRecuperation)
 }
 
 -- ===========================================================
@@ -465,6 +523,7 @@ local _iceDevice, _motorDevice = nil, nil
 local _nChargeRpmSetpoint = 0    -- ramped rpm target, N charge
 local _nChargeEngaged = false    -- N charge load latch
 local _lcWheelsFn = nil          -- launch DSC hold assist (physics rate)
+local _hdcWheelsFn = nil         -- hill descent control wheel brakes (physics rate)
 
 -- ===========================================================
 -- Helpers
@@ -508,7 +567,6 @@ local function safeRequire(modPath, label)
   return {
     init = function() end,
     updateGFX = function() end,
-    updateFixedStep = function() end,
     reset = function() end,
   }
 end
@@ -990,11 +1048,60 @@ local function demandComp(dt, T, pedalIn, deCfgNow, rpmMotor, gearSign)
 end
 
 -- ===========================================================
+-- Inertia absorber budget (power-off upshift)
+-- ===========================================================
+-- A power-off upshift slows ICE and rotor through the ratio change; their inertia
+-- torque would push the car. The motor device takes it as generator
+-- (etk854hybrid_motorShaft inertiaAbsorb), this function arms it and sets the torque
+-- budget: the stage regen budget and the regen envelope, x charge acceptance x the
+-- regen's rear over-slip scale. The device counts its running regen against the same
+-- budget, so the sum never exceeds it.
+--   armed   pedal released (<= THR_FULL, also behind a shift throttle cut), forward gear
+--   cut     hard cut (ABS, sailing, trailer stability, parking brake, no forward gear), K0
+--           guard, device fault: 0 at once
+-- Pedal moved during a running upshift: fade over INERTIA_FADE_S instead of a torque
+-- step; outside an upshift the arming switches at once (the device is idle there).
+-- Writes etk854hybrid_inertiaGain (0..1), _inertiaMaxNm (also the 8HP's shift sizing
+-- input) and _iceDragNm (overrun drag of the coupled ICE).
+local function updateInertiaBudget(dt, pedal, envelopeNm, rpmMotor, cut)
+  local ev = electrics.values
+  local gb = _rgn.gearbox
+  local target = (pedal <= RGN.THR_FULL) and 1 or 0
+  local k = _rgn.inK
+  if cut or (_motorDevice and _motorDevice.etkInertiaFault) then
+    k = 0
+  elseif gb and gb.isShiftingUp then
+    local step = dt / RGN.INERTIA_FADE_S
+    k = k + clamp(target - k, -step, step)
+  else
+    k = target
+  end
+  local budget = 0
+  if k > 0 then
+    budget = min(envelopeNm, RGN.INERTIA_KW_FRAC * stageCfg().regenKw * 1000 / max(rpmMotor * RPM_TO_AV, 1))
+      * (ctx.regenAcceptFraction or 1.0)
+    if _rgn.osF > RGN.REGEN_SLIP_START then
+      budget = budget * clamp01(1 - (_rgn.osF - RGN.REGEN_SLIP_START)
+                                    / (RGN.ABS_REAR_SLIP - RGN.REGEN_SLIP_START))
+    end
+    budget = budget * k
+    if not (budget > 0) then budget = 0 end   -- also a NaN
+  end
+  _rgn.inK = k
+  ev.etk854hybrid_inertiaGain  = (budget > 0) and k or 0
+  ev.etk854hybrid_inertiaMaxNm = budget
+  ev.etk854hybrid_iceDragNm    = ctx.iceDragNm or 0
+end
+
+-- ===========================================================
 -- Recuperation control
 -- ===========================================================
--- Returns regenFrac (0..1 motor command), the envelope at this shaft speed
--- [Nm] and whether regen is meaningfully active. Writes etk854hybrid_evRegen,
--- raises lockupClutchRatio, blends electrics brake / brakelights.
+-- Returns the motor command 0..1 (driver regen or a BATTERY CONTROL charge
+-- load still on the shaft, whichever is larger), the envelope at this shaft
+-- speed [Nm], whether the DRIVER's regen is meaningfully active and whether
+-- the motor command is (drive throttle gate). Writes etk854hybrid_evRegen,
+-- raises lockupClutchRatio, blends electrics brake / brakelights. Lock-up
+-- request, regenWheelNm and regenTorqueNm follow the driver part only.
 local function updateRecuperation(dt, pedalRaw, brakeRaw, speedKmh, rpmMotor,
                                   gearSign, deCfgNow)
   local ev = electrics.values
@@ -1045,6 +1152,16 @@ local function updateRecuperation(dt, pedalRaw, brakeRaw, speedKmh, rpmMotor,
     liftGate = 1 - (pedalRaw - RGN.THR_FULL) / (RGN.THR_OFF - RGN.THR_FULL)
   end
   local liftDecelFull = lvl.liftDecel * (deCfgNow.coastScale or 1.0) * ctx.regenStrength
+  -- cruise control active (etk854hybrid_cruiseRegen): its speed-hold request replaces
+  -- the level's lift-off target, crossfaded by cr.w; w = 0 leaves this path as it was
+  local cr = ctx.cr
+  local crW = cr and cr.w or 0
+  if crW > 0 then liftDecelFull = liftDecelFull + crW * ((cr.dec or 0) - liftDecelFull) end
+  -- hill descent control controlling (etk854hybrid_hillDescent): its speed-hold request
+  -- replaces the lift-off target after the cruise hold (it wins); w = 0 leaves this as it was
+  local hd = ctx.hdc
+  local hdW = hd and hd.w or 0
+  if hdW > 0 then liftDecelFull = liftDecelFull + hdW * ((hd.dec or 0) - liftDecelFull) end
   local liftDecel = liftDecelFull * liftGate
   -- no lift-off regen while the drive torque is still ramping out
   local driveOut = (ctx.torqueTargetNm or 0) <= RGN.XOVER_NM
@@ -1058,7 +1175,9 @@ local function updateRecuperation(dt, pedalRaw, brakeRaw, speedKmh, rpmMotor,
   ev.etk854hybrid_regenTrailerNoBlend = trailerOn and 1 or 0
   local brakeDemandNm = brakeRaw * _rgn.brakeNm
   local share = 0
-  if brakeRaw > 0.005 and not trailerOn then
+  -- SPORT DRIFT + OFF: friction only, no E-machine braking on the driven rear axle
+  local driftNoBlend = ctx.sportDrift and _rgn.levelName == "OFF"
+  if brakeRaw > 0.005 and not trailerOn and not driftNoBlend then
     if brakeRaw <= RGN.BRAKE_SHARE_FULL_END then
       share = RGN.BRAKE_SHARE_MAX
     elseif brakeRaw < RGN.BRAKE_SHARE_ZERO_END then
@@ -1078,16 +1197,21 @@ local function updateRecuperation(dt, pedalRaw, brakeRaw, speedKmh, rpmMotor,
   local cIdle = ctx.creepIdleRpm or 0
   local gb1 = _rgn.gearbox                     -- cached by mechRatioToWheels()
   local g1 = gb1 and gb1.gearRatios and gb1.gearRatios[1]
+  local fadeK = 1   -- also scales the transient credit and the dead band
   if cIdle > 0 and type(g1) == "number" and g1 > 0 then
     local nT1 = abs(gb1.outputAV1 or 0) * g1 * AV_TO_RPM
     local lo = RGN.CREEP_FADE_LO * cIdle
-    targetDecel = targetDecel * clamp01((nT1 - lo) / ((RGN.CREEP_FADE_HI - RGN.CREEP_FADE_LO) * cIdle))
+    fadeK = clamp01((nT1 - lo) / ((RGN.CREEP_FADE_HI - RGN.CREEP_FADE_LO) * cIdle))
+    targetDecel = targetDecel * fadeK
   elseif speedKmh <= RGN.MIN_KMH then
+    fadeK = 0
     targetDecel = 0
   elseif speedKmh < RGN.TAPER_KMH then
+    fadeK = (speedKmh - RGN.MIN_KMH) / (RGN.TAPER_KMH - RGN.MIN_KMH)
     targetDecel = targetDecel * (speedKmh - RGN.MIN_KMH)
                               / (RGN.TAPER_KMH - RGN.MIN_KMH)
   end
+  if not (fadeK >= 0) then fadeK = 0 end   -- NaN
   _rgn.targetDecel = hardCut and 0 or targetDecel
 
   -- ---- deceleration -> motor torque ------------------------------------
@@ -1111,9 +1235,35 @@ local function updateRecuperation(dt, pedalRaw, brakeRaw, speedKmh, rpmMotor,
     end
   end
 
+  -- K0 closed: the E-machine sits on the crankshaft. Once the 8HP opens the
+  -- lock-up for the ICE (guard) or the ICE nears idle, regen would brake the
+  -- ICE itself down towards a stall instead of the wheels: none then.
+  local k0Reg = ev.etk854hybrid_k0ClutchRatio or 0
+  local guardReg = k0Reg > 0.2 and (ev.etk854hybrid_lockIceGuard or 0) or 0
+  local guardCut = false
+  if k0Reg > 0.2 then
+    local idleReg = (c and c.iceIdleRPM()) or 800
+    if guardReg ~= 0 or (ev.rpm or 0) < idleReg * RGN.LOCKUP_ICE_RPM_FRAC then
+      motorNm = 0
+      guardCut = true
+      if guardReg == 2 and _regenSmoother then _regenSmoother:set(0) end
+    end
+  end
+  _rgn.inCut = hardCut or guardCut   -- for updateInertiaBudget
   -- rate limit in Nm; the fraction is derived afterwards
   if absCut and _regenSmoother then
     _regenSmoother:set(0)   -- ABS: out of the loop this frame, no ramp
+  end
+  -- Charge load on the shaft (updateBatteryControl, last frame): a generator
+  -- load, not regen. A driver regen that starts under it takes over from that
+  -- torque instead of ramping from 0 (bumpless); ABS / guard 2 drop it at once.
+  local chgNm = _rgn.chgNm
+  if chgNm > 0 then
+    if absCut or guardReg == 2 then
+      chgNm = 0
+    elseif _regenSmoother and motorNm > _rgn.motorNm and chgNm > _rgn.motorNm then
+      _regenSmoother:set(min(chgNm, motorNm))
+    end
   end
   local appliedNm = motorNm
   if _regenSmoother then appliedNm = _regenSmoother:get(motorNm, dt) end
@@ -1124,15 +1274,26 @@ local function updateRecuperation(dt, pedalRaw, brakeRaw, speedKmh, rpmMotor,
     appliedNm = envelopeNm
     if _regenSmoother then _regenSmoother:set(envelopeNm) end
   end
+  -- motor command = max(driver, charge); the charge part releases at the limiter's rate
+  local shaftNm = appliedNm
+  if chgNm > 0 then
+    chgNm = min(max(0, chgNm - RGN.RELEASE_NM_S * dt), envelopeNm)
+    if chgNm > shaftNm then shaftNm = chgNm end
+  end
+  _rgn.chgNm = chgNm
   local regenFrac = clamp01(appliedNm / envelopeNm)
+  local shaftFrac = (shaftNm > appliedNm) and clamp01(shaftNm / envelopeNm) or regenFrac
   _rgn.motorNm = appliedNm
 
   -- ---- converter lock-up assist ----------------------------------------
   local wantLock = 0
   local k0Now = ev.etk854hybrid_k0ClutchRatio or 0
   local lockMinKmh = (k0Now > 0.2) and RGN.LOCKUP_MIN_KMH or RGN.LOCKUP_MIN_EV_KMH
+  -- ICE coupled and the 8HP opens the lock-up ahead of idle: never hold it shut
+  -- (this write comes after the 8HP's, the max() below would override it)
+  local iceGuard = k0Now > 0.2 and flag(ev.etk854hybrid_lockIceGuard)
   if appliedNm > 5 and speedKmh > lockMinKmh
-     and not flag(ev.isShifting) then
+     and not flag(ev.isShifting) and not iceGuard then
     wantLock = 1
     if k0Now > 0.2 then
       -- ICE coupled: keep a margin over idle or it stalls on the brakes
@@ -1143,16 +1304,21 @@ local function updateRecuperation(dt, pedalRaw, brakeRaw, speedKmh, rpmMotor,
     end
   end
   local lockRate = (wantLock > _rgn.lockupCmd) and RGN.LOCKUP_RATE_UP
-                                              or RGN.LOCKUP_RATE_DN
+                   or (iceGuard and RGN.LOCKUP_RATE_DN_ICE or RGN.LOCKUP_RATE_DN)
   _rgn.lockupCmd = clamp01(_rgn.lockupCmd
     + clamp(wantLock - _rgn.lockupCmd, -lockRate * dt, lockRate * dt))
+  -- guard 2 = the 8HP's hard open (ABS, ICE near stall, emergency stop): at once
+  if iceGuard and ev.etk854hybrid_lockIceGuard == 2 then _rgn.lockupCmd = 0 end
   if _rgn.lockupCmd > 0.01 then
     ev.lockupClutchRatio = max(ev.lockupClutchRatio or 0, _rgn.lockupCmd)
   end
 
-  -- modelled road torque: credited through the lock-up clutch only
+  -- modelled road torque: credited through the lock-up clutch only. wheelNm =
+  -- driver regen (published); roadNm = what the E-machine puts on the road, a
+  -- charge load included (blend credit only)
   local lockupNow = clamp01(ev.lockupClutchRatio or 0)
   local wheelNm = appliedNm * ratio * RGN.DRIVE_EFF * lockupNow
+  local roadNm = (shaftNm > appliedNm) and (shaftNm * ratio * RGN.DRIVE_EFF * lockupNow) or wheelNm
   -- Blend credit = measured converter braking torque (outputTorque1) x ratio.
   -- The lock-up model collapses when the 8HP opens the lock-up for a
   -- downshift while the converter still transmits most of the regen (rear
@@ -1165,22 +1331,68 @@ local function updateRecuperation(dt, pedalRaw, brakeRaw, speedKmh, rpmMotor,
     _rgn.tcF = _rgn.tcF + (max(0, -tcNm) - _rgn.tcF) * min(1, dt / RGN.MEAS_TAU_S)
     wheelDecelNm = _rgn.tcF * ratio * RGN.DRIVE_EFF
   else
-    wheelDecelNm = wheelNm + (ctx.iceDragNm or 0) * ratio * RGN.DRIVE_EFF * lockupNow
+    wheelDecelNm = roadNm + (ctx.iceDragNm or 0) * ratio * RGN.DRIVE_EFF * lockupNow
   end
+  -- hill descent control: recuperation + overrun drag at the wheels and m x r for its
+  -- wheel-brake share (next frame); nothing else reads these
+  if hd then hd.regenNm, hd.mr = (gearSign > 0) and wheelDecelNm or 0, decelToWheelNm end
 
   -- ---- friction brake blending -----------------------------------------
   local newBrakeCoef = brakeRaw
+  -- transient credit / dead band only in plain blending (no ABS / DSC / TC
+  -- event, no one-pedal assist or hold). A raw flag switches them off at once;
+  -- back on only after ABS_HOLD_S without one (a ringing flag would chatter).
+  if absRaw or flag(ev.escActive) or flag(ev.tcsActive) then
+    _rgn.blendOffT = RGN.ABS_HOLD_S
+  else
+    _rgn.blendOffT = max(0, _rgn.blendOffT - dt)
+  end
+  local blendOk = not hardCut and not driftNoBlend and share > 0
+    and _rgn.blendOffT <= 0
+    and _rgn.assistCmd <= 0 and not _rgn.holdLatched
+  local dbHi = min(RGN.DB_HI_NM, RGN.DB_FRAC * brakeDemandNm) * fadeK
   if _rgn.refsOk and brakeDemandNm > 1 then
-    local credit = min(wheelDecelNm, brakeRegenAllowNm)
+    -- drift cut while braking: friction fades in as the E-machine regen ramps out
+    local credit = driftNoBlend and min(wheelDecelNm, roadNm) or min(wheelDecelNm, brakeRegenAllowNm)
+    -- commanded regen at the wheels (the ICE overrun drag is in the measurement)
+    local cmdNm = min((motorNm + (ctx.iceDragNm or 0)) * ratio * RGN.DRIVE_EFF, brakeRegenAllowNm)
+    local want = cmdNm - credit
+    if blendOk and decelToWheelNm > 1 and brakeDemandNm - cmdNm <= dbHi and want > 0 then
+      local capNm = RGN.XC_FREE_NM + (RGN.XC_MAX_DECEL * decelToWheelNm - RGN.XC_FREE_NM)
+        * clamp01((RGN.XC_DV_MAX - _rgn.xcDv) / RGN.XC_DV_TAPER)
+      local g = min(want, capNm * fadeK)
+      credit = credit + g
+      if want > RGN.XC_FREE_NM then
+        _rgn.xcDv = _rgn.xcDv + max(0, g - RGN.XC_FREE_NM) / decelToWheelNm * dt
+      else
+        _rgn.xcDv = max(0, _rgn.xcDv - RGN.XC_DV_LEAK * dt)
+      end
+    else
+      _rgn.xcDv = max(0, _rgn.xcDv - RGN.XC_DV_LEAK * dt)
+    end
     if credit > 1 then
       newBrakeCoef = clamp01((brakeDemandNm - credit) / max(1, _rgn.brakeNm))
+      -- leftover dead band (one-pedal assist / hold / TSA are added on top below)
+      if blendOk and dbHi > 1 then
+        local fricNm = newBrakeCoef * _rgn.brakeNm
+        local dbLo = dbHi * RGN.DB_LO_NM / RGN.DB_HI_NM
+        if fricNm < dbHi then
+          newBrakeCoef = newBrakeCoef * clamp01((fricNm - dbLo) / (dbHi - dbLo))
+        end
+      end
     end
+  else
+    _rgn.xcDv = max(0, _rgn.xcDv - RGN.XC_DV_LEAK * dt)
   end
 
   -- ---- one-pedal: friction blend into the standstill + hold -------------
   local assistTarget = 0
+  -- not while the cruise hold owns the lift-off (cr.w > 0): it never uses the friction brake
   local onePedalActive = lvl.onePedal and not hardCut and gearSign > 0
-                         and liftGate > 0.5 and brakeRaw < 0.02 and driveOut
+                         and liftGate > 0.5 and brakeRaw < 0.02 and driveOut and crW <= 0
+  -- nor once the hill descent control owns it fully (hdW = 1): it brings its own wheel brakes;
+  -- during its crossfade the assist covers the blended target, so the hand-over has no dip
+  if hdW >= 1 then onePedalActive = false end
   if onePedalActive and _rgn.refsOk then
     local missingNm = liftDecelFull * decelToWheelNm - wheelDecelNm
     if missingNm > 0 then
@@ -1221,14 +1433,14 @@ local function updateRecuperation(dt, pedalRaw, brakeRaw, speedKmh, rpmMotor,
   end
 
   -- ---- channels --------------------------------------------------------
-  ev.etk854hybrid_evRegen        = regenFrac
+  ev.etk854hybrid_evRegen        = shaftFrac
   ev.etk854hybrid_regenDecelMs2  = _rgn.targetDecel
   ev.etk854hybrid_regenWheelNm   = wheelNm
   ev.etk854hybrid_regenLockup    = _rgn.lockupCmd
   ev.etk854hybrid_regenBrakeCoef = _rgn.assistCmd
   ev.etk854hybrid_onePedalHold   = _rgn.holdLatched and 1 or 0
 
-  return regenFrac, envelopeNm, (regenFrac >= RGN.ACTIVE_THR)
+  return shaftFrac, envelopeNm, (regenFrac >= RGN.ACTIVE_THR), (shaftFrac >= RGN.ACTIVE_THR)
 end
 
 -- ===========================================================
@@ -1262,7 +1474,7 @@ local function applyDscForDeMode(deName)
   return true
 end
 
--- on ctx to save upvalues in updateHud / publishDefaults
+-- on ctx: no extra upvalue in updateHud / publishDefaults
 ctx.applyDsc = applyDscForDeMode
 ctx.dscLabels = DSC_LABEL
 
@@ -1299,6 +1511,8 @@ local function applyModes(deName, edriveName, iceForce)
   if not applyDscForDeMode(ctx.deMode) then
     ctx.dscPending = true
   end
+  -- synchronous: a level set right after the DE change (QA T30) must hold
+  if ctx.autoRegen then ctx.autoRegen() end
 end
 
 local function modeLabel()
@@ -1309,7 +1523,8 @@ end
 local MODE_TEXT = { COMFORT = "COMFORT", ECO_PRO = "ECO PRO", SPORT = "SPORT",
   AUTO_EDRIVE = "AUTO EV", MAX_EDRIVE = "MAX EV", BATTERY_CONTROL = "BATTERY CONTROL" }
 local function announceMode()
-  guihooks.message("ETK 854: " .. (MODE_TEXT[ctx.deMode] or tostring(ctx.deMode)) .. " / "
+  local deTxt = ctx.sportDrift and "SPORT DRIFT" or MODE_TEXT[ctx.deMode]
+  guihooks.message("ETK 854: " .. (deTxt or tostring(ctx.deMode)) .. " / "
     .. (MODE_TEXT[ctx.edriveMode] or tostring(ctx.edriveMode)), 3, "vehicle.hybridmode")
   ctx.dbg(1, "mode", "mode = " .. modeLabel() .. " (legacy " .. ctx.legacyMode .. ")")
 end
@@ -1390,7 +1605,8 @@ local function applyRegenLevel(announce)
   end
   electrics.values.etk854hybrid_regenLevel = name
   if announce then
-    local hint = (name == "OFF") and " (sailing allowed)"
+    -- SPORT blocks sailing (sailing.lua)
+    local hint = (name == "OFF") and (ctx.deMode == "SPORT" and "" or " (sailing allowed)")
       or (cfg.onePedal and " (One-Pedal)" or "")
     guihooks.message("ETK 854 recuperation: " .. name .. hint, 3, "vehicle.regenlevel")
   end
@@ -1416,6 +1632,211 @@ function M.setRegenLevel(levelName)
 end
 
 function M.getRegenLevel() return _rgn.levelName end
+
+-- Automatic level in SPORT, event-based: SPORT + DSC / DTC -> LOW, SPORT + DSC
+-- OFF -> OFF; rear-driven (no awdMode channel or "2WD", as diffLock) and no
+-- trailer mode -> SPORT DRIFT (label; OFF also skips the brake blend). The level
+-- moves only when the target changes: entry from no target saves the driver's
+-- level, leaving SPORT restores it, a manual change inside SPORT holds until
+-- the next target change. Deferred while a one-pedal hold is latched (retried
+-- per HUD tick). Called from applyModes (synchronous) and updateHud (driver
+-- DSC / Alt+W / trailer mode). On ctx: applyModes is defined above.
+local AUTO_REGEN_IDX = { SPORT = 2, DSC_OFF = 1, DRIFT = 1 }
+local AUTO_REGEN_TXT = { SPORT = "SPORT", DSC_OFF = "SPORT, DSC OFF", DRIFT = "SPORT DRIFT" }
+ctx.autoRegen = function()
+  local ev = electrics.values
+  local want = nil
+  if ctx.deMode == "SPORT" then
+    if ctx.dscKey ~= "off" then
+      want = "SPORT"
+    elseif ev.etk854hybrid_awdMode ~= "AWD" and not flag(ev.etk854hybrid_trailerMode) then
+      want = "DRIFT"
+    else
+      want = "DSC_OFF"
+    end
+  end
+  -- label at once (also while the level waits for a one-pedal hold); published
+  -- here so the screens see mode, label and level in the same frame
+  ctx.sportDrift = (want == "DRIFT")
+  ev.etk854hybrid_deMode = ctx.deMode
+  ev.etk854hybrid_sportDrift = ctx.sportDrift and 1 or 0
+  if want == ctx.regenAuto then return end
+  local idx = want and AUTO_REGEN_IDX[want] or (ctx.regenUserIdx or ctx.regenLevelIdx)
+  local cfg = RGN.LEVEL[ctx.regenLevelOrder[idx]]
+  if _rgn.holdLatched and not (cfg and cfg.onePedal) then return end
+  if want and not ctx.regenAuto then ctx.regenUserIdx = ctx.regenLevelIdx end
+  if not want then ctx.regenUserIdx = nil end
+  ctx.regenAuto = want
+  ev.etk854hybrid_regenAuto = want or "NONE"
+  local changed = idx ~= ctx.regenLevelIdx
+  ctx.regenLevelIdx = idx
+  applyRegenLevel(false)
+  if changed then
+    guihooks.message("ETK 854 recuperation: " .. _rgn.levelName
+      .. (want and (" (" .. AUTO_REGEN_TXT[want] .. ")") or " (restored)"), 3, "vehicle.regenlevel")
+  end
+  ctx.dbg(1, "regen", "auto target=" .. tostring(want) .. " level=" .. _rgn.levelName)
+end
+
+-- ===========================================================
+-- Start-up selection and mode memory
+-- ===========================================================
+-- Start-up selection = Driving Experience, EV mode and recuperation level from
+-- the tuning variables $etk854hybrid_startDe / _startEv / _startRegen
+-- (controller args startDeMode / startEvMode / startRegenLevel, slider
+-- position 0-based in DE_ORDER / EDRIVE_ORDER / regenLevelOrder; defaults
+-- COMFORT / AUTO EV / MED) plus the target SOC batteryControlTargetSoc.
+-- It applies in M.init on the first load of this Lua state (spawn, reload,
+-- part change: controller.lua rerequires this file, ctx is new) and on EVERY
+-- M.init while the QA rig controller "hybridQA" is on the vehicle (its suite
+-- expects COMFORT / AUTO EV / MED after obj:requestReset).
+-- A vehicle reset otherwise keeps the driver's selection: controller.lua
+-- re-runs M.init on the same module (no M.reset), ctx survives, and M.init
+-- leaves deMode / edriveMode / the legacy HYBRID pin / the recuperation state
+-- (level, automatic SPORT target and the driver's level behind it) / the
+-- target SOC as they are. The DSC key is not pushed either: the stock
+-- driveModes controller re-applies its active mode in resetLastStage.
+-- A reload (persistent data, controller.lua onSerialize / onDeserialize) gets
+-- the selection back as etk854hybrid_awdMode does, but only into the same
+-- config with an unchanged start-up selection (an edited start-up variable
+-- applies); the recuperation level carried over is the driver's own level,
+-- never an automatic SPORT level (SPORT re-derives it).
+-- M.applyStartupModes() = start-up selection now (scripted runs after a reset).
+local MEM = {}
+
+-- slider position 0..n-1 -> index into order (out of range / NaN / missing -> defaultIdx)
+function MEM.idx(data, key, n, defaultIdx)
+  local i = floor(clamp(readNumber(data, key, defaultIdx - 1), 0, n - 1) + 0.5) + 1
+  if i >= 1 and i <= n then return i end
+  return defaultIdx
+end
+
+-- start-up selection from the controller args (every M.init; no per-frame use)
+function MEM.read(jbeamData)
+  local st = ctx.mem.start or {}
+  ctx.mem.start = st
+  st.de = DE_ORDER[MEM.idx(jbeamData, "startDeMode", #DE_ORDER, 1)]
+  st.ev = EDRIVE_ORDER[MEM.idx(jbeamData, "startEvMode", #EDRIVE_ORDER, 1)]
+  st.regenIdx = MEM.idx(jbeamData, "startRegenLevel", #ctx.regenLevelOrder, 3)
+  st.soc = clamp(readNumber(jbeamData, "batteryControlTargetSoc", 0.90), 0.10, 1.0)
+  -- marks the selection in the serialised state (an edited variable starts fresh)
+  st.key = string.format("%s/%s/%s/%.2f", st.de, st.ev, ctx.regenLevelOrder[st.regenIdx], st.soc)
+  st.cfg = tostring(v and v.config and v.config.partConfigFilename or "")
+  return st
+end
+
+-- QA rig on the vehicle (and its memory test not running): start-up selection on every M.init
+function MEM.qaRig()
+  if ctx.mem.qaMemory then return false end
+  return (controller.getController and controller.getController("hybridQA")) and true or false
+end
+
+-- A complete selection, in M.init's original order of effects: no automatic
+-- level carried over, the level before the modes (a SPORT selection saves it
+-- as the driver's level before it sets its own).
+function MEM.select(de, ev, iceForce, regenIdx, soc)
+  ctx.regenAuto, ctx.regenUserIdx, ctx.sportDrift = nil, nil, false
+  ctx.batteryTargetSoc = soc
+  ctx.regenLevelIdx = regenIdx
+  applyRegenLevel(false)
+  applyModes(de, ev, iceForce)
+end
+
+-- the mode channels updateHud refreshes per HUD tick, at once (calls outside M.init)
+function MEM.publish()
+  local ev = electrics.values
+  ev.etk854hybrid_mode = modeLabel()
+  ev.etk854hybrid_deMode = ctx.deMode
+  ev.etk854hybrid_edriveMode = ctx.edriveMode
+  ev.etk854hybrid_modeLegacy = ctx.legacyMode
+  ev.etk854hybrid_regenLevel = ctx.regenLevelOrder[ctx.regenLevelIdx]
+  ev.etk854hybrid_regenAuto = ctx.regenAuto or "NONE"
+  ev.etk854hybrid_sportDrift = ctx.sportDrift and 1 or 0
+  ev.etk854hybrid_dscMode = ctx.dscLabels[ctx.dscKey] or "DSC"
+  ev.etk854hybrid_targetSoc = ctx.batteryTargetSoc
+end
+
+-- the driver's own level: the one behind an automatic SPORT level
+function MEM.driverRegenIdx()
+  return (ctx.regenAuto and ctx.regenUserIdx) or ctx.regenLevelIdx
+end
+
+function MEM.text()
+  return string.format("%s%s regen %s (driver %s) targetSoc %.2f", modeLabel(),
+    ctx.legacyIceForce and " ICE pinned" or "", tostring(ctx.regenLevelOrder[ctx.regenLevelIdx]),
+    tostring(ctx.regenLevelOrder[MEM.driverRegenIdx()]), ctx.batteryTargetSoc)
+end
+
+function MEM.serializeData()
+  local s = ctx.mem.start
+  if not s then return nil end
+  return { v = 1, cfg = s.cfg, start = s.key, de = ctx.deMode, ev = ctx.edriveMode,
+           iceForce = ctx.legacyIceForce == true, regen = ctx.regenLevelOrder[MEM.driverRegenIdx()],
+           soc = ctx.batteryTargetSoc }
+end
+
+function MEM.deserializeData(d)
+  local s = ctx.mem.start
+  if type(d) ~= "table" or d.v ~= 1 or not s then return end
+  local why = nil
+  if MEM.qaRig() then why = "QA rig"
+  elseif d.cfg ~= s.cfg then why = "other config"
+  elseif d.start ~= s.key then why = "start-up selection changed" end
+  if why then
+    log("I", "etk854hybrid", "mode selection after a reload: start-up selection kept (" .. why .. "): " .. MEM.text())
+    return
+  end
+  local regenIdx = nil
+  for i, name in ipairs(ctx.regenLevelOrder) do
+    if name == d.regen then regenIdx = i end
+  end
+  local soc = d.soc
+  if not (DE_CFG[d.de] and EDRIVE_CFG[d.ev] and regenIdx and type(soc) == "number" and soc == soc) then
+    log("W", "etk854hybrid", "mode selection after a reload: invalid saved selection ignored")
+    return
+  end
+  MEM.select(d.de, d.ev, d.iceForce == true, regenIdx, clamp(soc, 0.10, 1.0))
+  MEM.publish()
+  log("I", "etk854hybrid", "mode selection after a reload: restored " .. MEM.text())
+end
+
+-- engine-called hooks under the shared guard: an error must not abort the other
+-- controllers' (de)serialisation. Safe state = the start-up selection.
+MEM.fg = U.faultGuard("etk854hybrid.modeMemory", function()
+  local s = ctx.mem.start
+  if s then
+    MEM.select(s.de, s.ev, false, s.regenIdx, s.soc)
+    MEM.publish()
+  end
+end)
+MEM.ser = MEM.fg.wrap("serialize", function() ctx.mem.out = MEM.serializeData() end)
+M.deserialize = MEM.fg.wrap("deserialize", MEM.deserializeData)
+
+function M.serialize()
+  ctx.mem.out = nil
+  MEM.ser()
+  return ctx.mem.out
+end
+
+-- QA rig only: true = vehicle resets keep the selection as without the rig (the
+-- rig's own memory test), false = start-up selection on every reset again.
+-- Kept over resets, cleared by a reload. Returns the setting.
+function M.setQaModeMemory(on)
+  ctx.mem.qaMemory = (on == true)
+  log("I", "etk854hybrid", "mode memory with the QA rig: " .. tostring(ctx.mem.qaMemory))
+  return ctx.mem.qaMemory
+end
+
+-- Start-up selection now (both modes, recuperation level, target SOC), e.g. as
+-- the defined state of a scripted run right after its reset. Returns the label.
+function M.applyStartupModes()
+  local s = ctx.mem.start
+  if not s then return nil end
+  MEM.select(s.de, s.ev, false, s.regenIdx, s.soc)
+  MEM.publish()
+  log("I", "etk854hybrid", "mode selection: start-up selection applied: " .. MEM.text())
+  return MEM.text()
+end
 
 -- ===========================================================
 -- Launch Control (logic in etk854hybrid_launchControl.lua)
@@ -1461,6 +1882,17 @@ function M.resetSportIndex()
 end
 
 function M.getIceEngageState() return ctx.iceEngageState or "OFF" end
+
+-- Debug log level for this vehicle until it is reloaded (see ctx.dbg); nil =
+-- back to the controller arg. Console:
+-- controller.getControllerSafe('hybridControl').setDebugLevel(1)
+function M.setDebugLevel(level)
+  ctx.debugLevelSet = tonumber(level)
+  ctx.debugLevel = ctx.debugLevelSet or readNumber(ctx.jbeamData, "debugLogLevel", 1)
+  log("I", "etk854hybrid", "debug log level = " .. tostring(ctx.debugLevel))
+  return ctx.debugLevel
+end
+
 function M.getIceSeqStats() return ctx.iceSeqLast end
 
 -- QA only: true / false force the ICE, nil = policy (reset at every test end)
@@ -1529,6 +1961,8 @@ local function publishDefaults()
   electrics.values.etk854hybrid_phase                 = "IDLE"
   electrics.values.etk854hybrid_iceState              = 1
   electrics.values.etk854hybrid_regenLevel            = ctx.regenLevelOrder[ctx.regenLevelIdx]
+  electrics.values.etk854hybrid_regenAuto             = ctx.regenAuto or "NONE"
+  electrics.values.etk854hybrid_sportDrift            = ctx.sportDrift and 1 or 0
   electrics.values.etk854hybrid_tcActive              = 0      -- DSE intervening
   electrics.values.etk854hybrid_dscMode               = ctx.dscLabels[ctx.dscKey] or "DSC"
   electrics.values.etk854hybrid_batterySoc            = 0
@@ -1541,9 +1975,7 @@ local function publishDefaults()
   electrics.values.etk854hybrid_batteryFraction       = 1
   electrics.values.etk854hybrid_batteryBand           = "NORMAL"
   electrics.values.etk854hybrid_evAvailable           = 1
-  electrics.values.etk854hybrid_regenAllowed          = 1
   electrics.values.etk854hybrid_evPowerFraction       = 1
-  electrics.values.etk854hybrid_regenAcceptFraction   = 1
   electrics.values.etk854hybrid_absQualified          = 0
   electrics.values.etk854hybrid_boostStage            = ctx.boostStage
   electrics.values.etk854hybrid_evTorqueCapNm         = 0
@@ -1618,6 +2050,11 @@ local function publishDefaults()
   electrics.values.etk854hybrid_creepAuth             = 0
   electrics.values.etk854hybrid_pumpRpm               = 0
   electrics.values.etk854hybrid_tcPumpNm              = 0
+  -- power-off upshift: absorber arming / budget, absorbed torque (motor device), ICE drag
+  electrics.values.etk854hybrid_inertiaGain           = 0
+  electrics.values.etk854hybrid_inertiaMaxNm          = 0
+  electrics.values.etk854hybrid_inertiaNm             = 0
+  electrics.values.etk854hybrid_iceDragNm             = 0
 end
 
 local function resetRuntimeState()
@@ -1659,22 +2096,137 @@ local function resetRuntimeState()
   _rgn.holdLatched = false
   _rgn.targetDecel = 0
   _rgn.motorNm = 0
+  _rgn.chgNm = 0
   _rgn.gearbox = nil
   _rgn.whl = nil
   _rgn.osF = 0
   _rgn.absHoldT = 0
   _rgn.tc = nil
   _rgn.tcF = 0
+  _rgn.xcDv = 0
+  _rgn.blendOffT = 0
+  _rgn.inK, _rgn.inCut = 0, true
   -- refsOk kept: mass / radius / brake torque do not change on a reset
   _rgn.refsTries = 0
   _rgn.refsRetryT = 0
   if _regenSmoother and _regenSmoother.set then _regenSmoother:set(0) end
 end
 
+-- ===========================================================
+-- Runtime fault containment (peripheral modules)
+-- ===========================================================
+-- controller.lua calls updateGFX without pcall: an error in a submodule would
+-- disable the whole vehicle. Sport index, sailing, launch control, EV creep, the
+-- cruise hold, the hill descent control and the inertia absorber budget (a function of this file)
+-- are therefore called through U.faultGuard. First error of a module: its
+-- outputs go to the neutral state below, the inert stub replaces it in
+-- ctx.modules (every other access is nil-guarded), one "ETK854 FAULT:" line is
+-- logged and one message shown; the car drives on without that function until
+-- a vehicle reset (M.init builds new guards).
+-- NOT guarded: ICE sequencer and torque coordinator. They own K0, ignition,
+-- starter and the throttles; an abort inside them leaves device state behind
+-- (idle overwrite, starter, K0 ramp) that failsafeDrive does not clean up.
+local _grd = {}          -- guarded entry points, built by buildGuards()
+local function noop() end
+
+local FAULT_NEUTRAL = {
+  sportIdx = function(ev)
+    ctx.sportIndex, ctx.sportWindow, ctx.pedalRate = 0, 0, 0
+    ev.etk854hybrid_sportIndex, ev.etk854hybrid_sportWindow, ev.etk854hybrid_sportExc = 0, 0, 0
+  end,
+  sailing = function(ev)
+    ctx.sailActive, ctx.sailSuppressRegen, ctx.sailSuppressDrive = false, false, false
+    ctx.sailIceRequest, ctx.sailRestartUrgent = nil, false
+    ev.etk854hybrid_sailState, ev.etk854hybrid_sailActive, ev.etk854hybrid_sailTime = "DRIVE", 0, 0
+  end,
+  launch = function(ev)
+    _lcWheelsFn = nil
+    ctx.launchArmed, ctx.launchReady, ctx.launchActive, ctx.launchHold = false, false, false, false
+    ctx.launchIceThr, ctx.launchPumpCapNm, ctx.launchTargetRpm = 0, 0, 0
+    ctx.launchGuardNm, ctx.launchSeedNm, ctx.launchDrop = nil, nil, false
+    ev.etk854hybrid_launchState, ev.etk854hybrid_launchPhase = "IDLE", "OFF"
+    ev.etk854hybrid_launchMode, ev.etk854hybrid_launchReason = "-", "fault"
+    ev.etk854hybrid_launchAssist, ev.etk854hybrid_launchUnload, ev.etk854hybrid_launchLevelHold = 0, 0, 0
+    ev.etk854hybrid_launchHoldS, ev.etk854hybrid_launchIceThr, ev.etk854hybrid_launchGenNm = 0, 0, 0
+    ev.etk854hybrid_launchPumpCapNm, ev.etk854hybrid_launchTargetRpm = 0, 0
+  end,
+  creep = function(ev)
+    ctx.creepIdleRpm, ctx.creepAvail = 0, false
+    -- limit 0 + cut: the motor device drops its creep floor in the same tick
+    ev.etk854hybrid_creepMaxNm, ev.etk854hybrid_creepCut, ev.etk854hybrid_creepIdleRpm = 0, 1, 0
+    ev.etk854hybrid_creepState, ev.etk854hybrid_creepReason, ev.etk854hybrid_creepHold = 0, "fault", 0
+  end,
+  -- cruise hold off: the lift-off level is back at once (the regen limiter ramps the torque)
+  cruise = function(ev)
+    local cr = ctx.cr
+    if cr then cr.w, cr.dec, cr.sailBlock, cr.sailExit = 0, 0, false, false end
+    ev.etk854hybrid_cruiseHoldMs2, ev.etk854hybrid_cruiseState = 0, 0
+    local cc = flag(ev.cruiseControlActive) and tonumber(ev.cruiseControlTarget)
+    ev.etk854hybrid_cruiseSetKmh = (cc and cc > 0 and cc < 1e3) and cc * 3.6 or 0
+  end,
+  -- hill descent control off: wheel brakes out at once, the lift-off level is back (the
+  -- regen limiter ramps the torque), the creep floor and sailing are free again
+  hdc = function(ev)
+    _hdcWheelsFn = nil
+    local hd = ctx.hdc
+    if hd then hd.w, hd.dec, hd.own, hd.fric = 0, 0, false, 0 end
+    if ev.etk854hybrid_hdc ~= nil then
+      ev.etk854hybrid_hdc, ev.etk854hybrid_hdcSetKmh, ev.etk854hybrid_hdcBrakeNm = 0, 0, 0
+      ev.etk854hybrid_hdcDecMs2, ev.etk854hybrid_hdcReason, ev.etk854hybrid_hdcOff = 0, "fault", 0
+    end
+  end,
+  -- absorber off: upshifts are sized without it (8HP fallback), regen unchanged
+  inertia = function(ev)
+    _rgn.inK = 0
+    ev.etk854hybrid_inertiaGain, ev.etk854hybrid_inertiaMaxNm = 0, 0
+  end,
+}
+local FAULT_TEXT = { sportIdx = "sport index", sailing = "sailing", launch = "launch control",
+                     creep = "EV creep", cruise = "cruise control recuperation",
+                     hdc = "hill descent control", inertia = "shift inertia compensation" }
+
+-- safe state of one module; U.faultGuard runs it under pcall and logs the fault
+local function moduleFault(key)
+  ctx.moduleFault = ctx.moduleFault or {}
+  ctx.moduleFault[key] = true
+  local okStub, stub = pcall(require, "controller/etk854hybrid/_stub")
+  ctx.modules[key] = (okStub and type(stub) == "table") and stub or {}
+  FAULT_NEUTRAL[key](electrics.values)
+  guihooks.message("Hybrid system fault: " .. FAULT_TEXT[key] .. " switched off (see the log)", 8,
+                   "vehicle.hybridfault")
+end
+
+local function buildGuards()
+  local mods = ctx.modules
+  ctx.moduleFault = nil
+  local function guard(key)
+    local fg = U.faultGuard("etk854hybrid." .. key, function() moduleFault(key) end)
+    local mod = mods[key]
+    return function(name)
+      local fn = mod and mod[name]
+      return (type(fn) == "function") and fg.wrap(name, fn) or nil
+    end
+  end
+  _grd.sportIdx = guard("sportIdx")("updateGFX") or noop
+  _grd.sailing = guard("sailing")("updateGFX") or noop
+  _grd.creep = guard("creep")("updateGFX") or noop
+  _grd.cruise = guard("cruise")("updateGFX") or noop
+  local lc = guard("launch")          -- one latch for the module's three entry points
+  _grd.launch = lc("updateGFX") or noop
+  _grd.launchOut = lc("applyOutputs") or noop
+  _lcWheelsFn = lc("wheelsIntermediate")
+  local hc = guard("hdc")             -- one latch for the frame and the physics-rate hook
+  _grd.hdc = hc("updateGFX") or noop
+  _hdcWheelsFn = hc("wheelsIntermediate")
+  _grd.inertia = U.faultGuard("etk854hybrid.inertia", function() moduleFault("inertia") end)
+    .wrap("updateInertiaBudget", updateInertiaBudget)
+end
+
 -- No M.reset: controller.lua re-runs M.init + M.initSecondStage on a vehicle reset.
 function M.init(jbeamData)
   ctx.jbeamData = jbeamData
-  ctx.debugLevel = readNumber(jbeamData, "debugLogLevel", 1)
+  -- a level set with M.setDebugLevel survives the re-init on a vehicle reset
+  ctx.debugLevel = ctx.debugLevelSet or readNumber(jbeamData, "debugLogLevel", 1)
 
   -- E-Boost stage: a boost-stage part with section etk854hybridBoostStage
   -- (stage >= 0, merged into v.data) pins it, else the $ebooststage slider
@@ -1688,7 +2240,8 @@ function M.init(jbeamData)
   ctx.boostStageOrigin = partStage and "part" or "tuning"
   ctx.regenStrength = clamp(readNumber(jbeamData, "regenStrength", 1.0), 0.5, 2.0)
   ctx.sailingEnabled = (readNumber(jbeamData, "sailingEnabled", 1) ~= 0) and 1 or 0
-  ctx.batteryTargetSoc = clamp(readNumber(jbeamData, "batteryControlTargetSoc", 0.90), 0.10, 1.0)
+  -- start-up selection incl. the target SOC; applied further down (first load / QA rig)
+  local start = MEM.read(jbeamData)
   -- EV pedal zone (fraction, or the % display value from a .pc)
   for _, pz in ipairs({ { "COMFORT", "evPedalZoneComfort" }, { "ECO_PRO", "evPedalZoneEco" } }) do
     local cfg = DE_CFG[pz[1]]
@@ -1716,9 +2269,16 @@ function M.init(jbeamData)
     ctx.systemTorqueCapBaseNm = 0
   end
 
-  applyModes("COMFORT", "AUTO_EDRIVE", false)
-  ctx.regenLevelIdx = 3          -- MED
-  applyRegenLevel(false)
+  -- ctx survives the re-init on a vehicle reset: the start-up selection on the
+  -- first load and with the QA rig on the vehicle, else the driver's selection
+  -- stays (see "Start-up selection and mode memory")
+  local startWhy = (not ctx.mem.booted and "first load") or (MEM.qaRig() and "QA rig") or nil
+  if startWhy then
+    MEM.select(start.de, start.ev, false, start.regenIdx, start.soc)
+  else
+    applyRegenLevel(false)       -- module state of the kept level (no DSC push, no message)
+  end
+  ctx.mem.booted = true
   resetRuntimeState()
   -- argument order: newTemporalSmoothing uses the SECOND rate away from zero
   -- (engaging), the FIRST toward zero - opposite to the parameter names
@@ -1756,11 +2316,25 @@ function M.init(jbeamData)
   -- launch control after the coordinator (it uses its throttle inverse)
   ctx.modules.launch = safeRequire("controller/etk854hybrid/etk854hybrid_launchControl", "launchControl")
   if ctx.modules.launch.init then ctx.modules.launch.init(ctx) end
-  _lcWheelsFn = (type(ctx.modules.launch.wheelsIntermediate) == "function")
-                and ctx.modules.launch.wheelsIntermediate or nil
   -- the creep floor itself runs in the motor device; a failed load = no EV creep
   ctx.modules.creep = safeRequire("controller/etk854hybrid/etk854hybrid_creep", "creep")
   if ctx.modules.creep.init then ctx.modules.creep.init(ctx) end
+  -- hill descent control (offroad level); a failed load = HEAD behaviour (stub, hdc.w 0,
+  -- no channels). One table in ctx, created once; hdc.mr / .regenNm come from the recuperation.
+  local hd = ctx.hdc or {}
+  ctx.hdc = hd
+  hd.w, hd.dec, hd.own, hd.fric = 0, 0, false, 0
+  ctx.modules.hdc = safeRequire("controller/etk854hybrid/etk854hybrid_hillDescent", "hillDescent")
+  if ctx.modules.hdc.init then ctx.modules.hdc.init(ctx) end
+  -- cruise control speed hold by recuperation; a failed load = HEAD behaviour (stub, cr.w 0).
+  -- One table in ctx (created once, survives the reset re-init), no new ctx scalars.
+  local cr = ctx.cr or {}
+  ctx.cr = cr
+  cr.w, cr.dec, cr.sailBlock, cr.sailExit = 0, 0, false, false
+  ctx.modules.cruise = safeRequire("controller/etk854hybrid/etk854hybrid_cruiseRegen", "cruiseRegen")
+  if ctx.modules.cruise.init then ctx.modules.cruise.init(ctx) end
+  -- guarded entry points of the peripheral modules, incl. the launch physics hook
+  buildGuards()
 
   local s = stageCfg()
   log("I", "etk854hybrid", string.format(
@@ -1770,6 +2344,8 @@ function M.init(jbeamData)
     ctx.sailingEnabled, ctx.batteryTargetSoc, ctx.systemTorqueCapNm,
     ctx.systemTorqueCapBaseNm, ctx.systemTorqueCapOrigin,
     ctx.boostStage, (s.capBonusNm or 0)))
+  log("I", "etk854hybrid", "mode selection: " .. (startWhy and ("start-up (" .. startWhy .. ")") or "kept over the reset")
+    .. ": " .. MEM.text())
   local eco = DE_CFG.ECO_PRO
   log("I", "etk854hybrid", string.format(
     "ICE policy | EV pedal zone COMFORT %.0f%% ECO %.0f%% (join %.3f, kick %.3f, urgent %.2f/%.2fs) | kick COMFORT %.2f | EV top %d/%d km/h | rate-urgent %.1f/s",
@@ -1779,6 +2355,12 @@ function M.init(jbeamData)
 end
 
 function M.initSecondStage(jbeamData)
+  -- QA rig (dev only) on the vehicle: its log analysis needs the event lines
+  -- (not against an explicit M.setDebugLevel)
+  if ctx.debugLevelSet == nil and ctx.debugLevel < 1
+     and controller.getController and controller.getController("hybridQA") then
+    ctx.debugLevel = 1
+  end
   _iceDevice = powertrain.getDevice("mainEngine")
   _motorDevice = powertrain.getDevice("integratedMotor")
   readVehicleRefs()
@@ -1793,7 +2375,7 @@ function M.initSecondStage(jbeamData)
     ctx.modules.sailing.initStage2(ctx)
   end
   -- after powerCurves: the sequencer reads idle/max rpm from it
-  for _, key in ipairs({ "sportIdx", "torqueCoord", "iceSeq", "launch", "creep" }) do
+  for _, key in ipairs({ "sportIdx", "torqueCoord", "iceSeq", "launch", "creep", "hdc" }) do
     local mod = ctx.modules[key]
     if mod and mod.initStage2 then mod.initStage2(ctx) end
   end
@@ -1827,7 +2409,7 @@ local function failsafeDrive(torqueReqNm, motorCapNm, motorCurveNm, rpmIce, iceI
 end
 
 -- ===========================================================
--- BATTERY CONTROL charging (own function: updateGFX upvalue budget)
+-- BATTERY CONTROL charging (own function, keeps updateGFX's upvalue count down)
 -- ===========================================================
 -- Raises the ICE load point and charges the surplus. Only with the ICE ON:
 -- the throttle overrides would fight the sequencer's SYNC / ENGAGE speed
@@ -1987,8 +2569,10 @@ local function updateBatteryControl(dt, edriveCfgNow, soc, rpmIce, speedKmh, spe
   -- driver regen wins if larger
   local combined = max(regenFrac, _chargeRegenFrac)
   ev.etk854hybrid_evRegen = combined
-  -- keep the regen rate limiter (Nm) in step
-  if _regenSmoother then _regenSmoother:set(combined * regenEnvelopeNm) end
+  -- The charge load stays out of the driver's regen rate limiter: kept as its
+  -- own shaft torque, updateRecuperation hands over and releases it.
+  local chargeNm = _chargeRegenFrac * regenEnvelopeNm
+  if chargeNm > _rgn.chgNm then _rgn.chgNm = chargeNm end
 
   if ctx.debugLevel >= 2 and (_simTime - _dbgLastLogT) >= HUDC.DBG_INTERVAL then
     _dbgLastLogT = _simTime
@@ -1999,7 +2583,7 @@ local function updateBatteryControl(dt, edriveCfgNow, soc, rpmIce, speedKmh, spe
 end
 
 -- ===========================================================
--- HUD channels (20 Hz; own function: updateGFX upvalue budget)
+-- HUD channels (20 Hz; own function, keeps updateGFX's upvalue count down)
 -- ===========================================================
 local function updateHud(dt, torqueReqNm, motorCapNm, icePotentialNm, regenActive)
   ctx.hudTimer = ctx.hudTimer + dt
@@ -2012,7 +2596,6 @@ local function updateHud(dt, torqueReqNm, motorCapNm, icePotentialNm, regenActiv
   ev.etk854hybrid_edriveMode   = ctx.edriveMode
   ev.etk854hybrid_modeLegacy   = ctx.legacyMode
   ev.etk854hybrid_iceState     = ctx.iceOn and 1 or 0   -- crank .. release
-  ev.etk854hybrid_regenLevel   = ctx.regenLevelOrder[ctx.regenLevelIdx]
   -- deferred DSC coupling, retried until the DSE is ready
   if ctx.dscPending and ctx.applyDsc then
     if ctx.applyDsc(ctx.deMode) then ctx.dscPending = false end
@@ -2023,6 +2606,11 @@ local function updateHud(dt, torqueReqNm, motorCapNm, icePotentialNm, regenActiv
     ctx.dscKey = dmc.getCurrentDriveModeKey() or ctx.dscKey
   end
   ev.etk854hybrid_dscMode = ctx.dscLabels[ctx.dscKey] or "DSC"
+  -- automatic recuperation level on driver DSC / Alt+W / trailer mode changes
+  ctx.autoRegen()
+  ev.etk854hybrid_regenLevel   = ctx.regenLevelOrder[ctx.regenLevelIdx]
+  ev.etk854hybrid_regenAuto    = ctx.regenAuto or "NONE"
+  ev.etk854hybrid_sportDrift   = ctx.sportDrift and 1 or 0
   ev.etk854hybrid_tcActive = (flag(ev.escActive) or flag(ev.tcsActive)) and 1 or 0
   ev.etk854hybrid_boostStage   = ctx.boostStage
   ev.etk854hybrid_targetSoc    = ctx.batteryTargetSoc
@@ -2088,10 +2676,12 @@ end
 -- ===========================================================
 -- Order: inputs -> battery -> motor envelope -> ceiling + pedal map -> sport
 -- index -> policy -> sailing -> ICE arbiter + sequencer -> launch -> torque
--- coordinator -> EV creep -> recuperation -> BATTERY CONTROL -> launch hold
--- outputs -> HUD.
--- Reach new functionality through ctx.modules: more than 60 upvalues is a
--- LuaJIT load error that disables the controller.
+-- coordinator -> EV creep -> recuperation -> BATTERY CONTROL -> inertia
+-- absorber budget -> launch hold outputs -> HUD.
+-- Reach new functionality through ctx.modules: more than 60 upvalues in one
+-- function is a LuaJIT load error that disables the controller. Measured
+-- headroom: 26 of 60 here (tools/lua_headroom.py, run it after adding
+-- file-level locals).
 function M.updateGFX(dt)
   if not ctx.controllersReady then ctx.controllersReady = true; ctx.dscPending = true end
   _simTime = _simTime + dt
@@ -2119,9 +2709,7 @@ function M.updateGFX(dt)
     pedalIn = thrIn
     kShiftFb = pedalRaw / thrIn
   end
-  local kP2 = ev.etk854hybrid_shiftTorqueFactor     -- optional, P2 shift logic
-  -- else the 8HP upshift torque envelope (1 outside a shift)
-  if type(kP2) ~= "number" then kP2 = ev.etk854hybrid_shiftTorqueCoef end
+  local kP2 = ev.etk854hybrid_shiftTorqueCoef   -- 8HP upshift torque envelope (1 outside a shift)
   ctx.pedalIn = pedalIn
   ctx.isShifting = shifting
   ctx.kShift = (type(kP2) == "number") and clamp01(kP2) or kShiftFb
@@ -2202,7 +2790,7 @@ function M.updateGFX(dt)
   ctx.tsaTorqueRec = (tsr > 0 and tsr < 1e4) and tsr or 0
 
   -- ---------------- sportiness -> policy -> sailing ----------------
-  if mods.sportIdx and mods.sportIdx.updateGFX then mods.sportIdx.updateGFX(ctx, dt) end
+  _grd.sportIdx(ctx, dt)
   -- K0 start possible now? (K0 lead, arbiter debounce)
   local seqM = mods.iceSeq
   ctx.iceK0Window = (not ctx.seqFailsafe) and seqM ~= nil and seqM.k0WindowOpen ~= nil
@@ -2213,7 +2801,9 @@ function M.updateGFX(dt)
   ev.etk854hybrid_iceDeficitS     = ctx.iceDef or 0
   ev.etk854hybrid_iceDeficitOnS   = ctx.iceDefOn or 0
   ev.etk854hybrid_policySportS    = ctx.policySportS or 0   -- Sst
-  if mods.sailing and mods.sailing.updateGFX then mods.sailing.updateGFX(ctx, dt) end
+  -- cruise control hold: before sailing (cr.sailBlock / cr.sailExit) and the recuperation
+  _grd.cruise(ctx, dt)
+  _grd.sailing(ctx, dt)
 
   -- ---------------- ICE request + start/stop sequence ----------------
   if ctx.seqFailsafe then
@@ -2225,38 +2815,46 @@ function M.updateGFX(dt)
 
   -- ---------------- Launch Control ----------------
   -- sets the ctx.launch* flags the coordinator reads
-  local lcm = mods.launch
-  if lcm and lcm.updateGFX then lcm.updateGFX(ctx, dt) end
+  _grd.launch(ctx, dt)
 
   -- ---------------- Drive torque (jerk limit, split, throttles, fill) ------
   if not ctx.seqFailsafe then mods.torqueCoord.updateGFX(ctx, dt) end
 
   -- ---------------- EV creep (virtual idle) ----------------
   -- before the recuperation (ctx.creepIdleRpm speed fade)
-  if mods.creep and mods.creep.updateGFX then mods.creep.updateGFX(ctx, dt) end
+  _grd.creep(ctx, dt)
+
+  -- ---------------- Hill descent control (offroad level) ----------------
+  -- after the creep (its grade / body speed of this frame), before the recuperation
+  -- (ctx.hdc.w / .dec); its wheel brakes act at physics rate (updateWheelsIntermediate)
+  _grd.hdc(ctx, dt)
 
   -- ---------------- Recuperation ----------------
-  local regenFrac, regenEnvelopeNm, regenActive =
+  -- regenActive = driver regen only; shaftActive also with a charge load on the shaft
+  local regenFrac, regenEnvelopeNm, regenActive, shaftActive =
     updateRecuperation(dt, pedalRaw, brakeRaw, speedKmh, rpmMotor, gearSign, deCfgNow)
 
-  -- Anti-kickback: the device applies regen only at zero drive throttle. The
-  -- fill loop stays in the K0 slip states (it only cancels K0 torque there).
-  if regenActive then
+  -- Anti-kickback: the device applies regen (and the charge load) only at zero
+  -- drive throttle. The fill loop stays in the K0 slip states (it only cancels
+  -- K0 torque there).
+  if shaftActive then
     ev.etk854hybrid_evThrottle = 0
     if not ctx.fillSlipState then ev.etk854hybrid_fillGain = 0 end
   end
-  -- Drive hold for torqueCoord next frame, driver regen only: the cruise
-  -- charge keeps regenActive true and must not hold the drive torque at 0.
-  local chargeOnly = (ctx.chargeModeLast == "CRUISE") and (_rgn.targetDecel or 0) <= 0
-  ctx.regenActiveLast = regenActive and not chargeOnly
+  -- drive hold for torqueCoord next frame: a charge load must not hold the drive torque at 0
+  ctx.regenActiveLast = regenActive
 
   -- ---------------- BATTERY CONTROL charging ----------------
   updateBatteryControl(dt, edriveCfgNow, soc, rpmIce, speedKmh, speedMs, pedalRaw,
                        gearSign, regenFrac, regenEnvelopeNm, iceIdle, iceCeil)
 
+  -- ---------------- Inertia absorber (power-off upshift) ----------------
+  -- arming and budget with this frame's cuts and envelope
+  _grd.inertia(dt, max(pedalRaw, pedalIn), regenEnvelopeNm, rpmMotor, _rgn.inCut)
+
   -- ---------------- Launch hold outputs (last writer) ----------------
   -- the launch generator load must win over every evRegen writer above
-  if lcm and lcm.applyOutputs then lcm.applyOutputs(ctx, dt) end
+  _grd.launchOut(ctx, dt)
 
   -- ---------------- HUD channels (20 Hz) ----------------
   updateHud(dt, torqueReqNm, motorCapNm, icePotentialNm, regenActive)
@@ -2265,10 +2863,12 @@ end
 -- ===========================================================
 -- Physics-rate hook
 -- ===========================================================
--- Runs between powertrain.update and wheels.updateWheelTorques; used only by
--- the launch control's DSC hold assist.
+-- Runs between powertrain.update and wheels.updateWheelTorques; used by the
+-- launch control's DSC hold assist and the hill descent control's wheel brakes
+-- (both raise-only, guarded, nil after a fault of that module).
 function M.updateWheelsIntermediate(dt)
   if _lcWheelsFn then _lcWheelsFn(dt) end
+  if _hdcWheelsFn then _hdcWheelsFn(dt) end
 end
 
 return M

@@ -6,12 +6,12 @@
  */
 @font-face {
   font-family: "Etk854Cond";
-  src: url(/ui/common/RobotoCondensed-Regular.ttf);
+  src: url(/ui/common/Roboto/static/Roboto_Condensed-Regular.ttf), url(/ui/common/RobotoCondensed-Regular.ttf);
   font-weight: 400;
 }
 @font-face {
   font-family: "Etk854Cond";
-  src: url(/ui/common/RobotoCondensed-Bold.ttf);
+  src: url(/ui/common/Roboto/static/Roboto_Condensed-Bold.ttf), url(/ui/common/RobotoCondensed-Bold.ttf);
   font-weight: 700;
 }
 

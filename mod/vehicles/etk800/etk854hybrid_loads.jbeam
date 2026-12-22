@@ -22,7 +22,8 @@
 // secured load. Mount beams are stiffer than the stock trunk-box straps
 // (bolted to the lashing eyes).
 //
-// Meshes: the loader only searches vehicles/etk800 + vehicles/common, so
+// Meshes: the compressor has its own mesh (etk854hybrid_equipment.dae). For
+// the others the loader only searches vehicles/etk800 + vehicles/common, so
 // common.zip stand-ins are used; pos = wanted centre - scale * baked centre.
 // ====================================================================
 "etk854hybrid_trunkload_workshop": {
@@ -123,8 +124,8 @@
     ],
     "flexbodies": [
         ["mesh", "[group]:", "nonFlexMaterials"],
-        ["bogie_air_tank", ["hyb_load_compressor"], [], {"pos":{"x":-0.2800, "y":1.3898, "z":-0.2010}, "rot":{"x":0, "y":0, "z":0}, "scale":{"x":0.360, "y":1.100, "z":1.100}}],
-        ["large_motor_body", ["hyb_load_compressor"], [], {"pos":{"x":-0.2800, "y":1.5900, "z":0.8175}, "rot":{"x":0, "y":0, "z":0}, "scale":{"x":0.180, "y":0.180, "z":0.070}}],
+        // Own mesh (etk854hybrid_equipment.dae): origin centred under the feet, control side to the tailgate.
+        ["etk854hybrid_air_compressor", ["hyb_load_compressor"], [], {"pos":{"x":-0.2800, "y":1.5900, "z":0.5500}, "rot":{"x":0, "y":0, "z":0}, "scale":{"x":1, "y":1, "z":1}}],
     ],
     "nodes": [
         ["id", "posX", "posY", "posZ"],

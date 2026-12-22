@@ -1,0 +1,29 @@
+{
+    "Configuration": "ActiveHybrid 40e Perf. Plus",
+    "Author": "Deuflhard",
+    "useSubCluster": true,
+    "vehicleSelectorSubCluster": "ActiveHybrid",
+    "SubModel": "ActiveHybrid",
+    "vehicleSelectorSubGroup": "ActiveHybrid 40e - I6 Gasoline",
+    "Population": 0,
+    "Body Style": "Wagon",
+    "Config Type": "Custom",
+    "Country": "Germany",
+    "Description": "Petrol flagship with the full performance equipment: E-Boost Stage 3 (500 Nm / 200 kW e-motor), all-wheel drive, rear-axle steering, carbon-ceramic brakes, performance cooling, 19-inch Sport Plus tyres, sport bumpers and seats, offroad level with hill descent control and a 3.5 t hitch with trailer sway control. System 834 PS / 1190 Nm.",
+    "Drivetrain": "AWD",
+    "Fuel Type": "Gasoline",
+    "Induction Type": "Turbo",
+    "Power": 834,
+    "PowerPeakRPM": "6300 - 6700",
+    "Propulsion": "Hybrid",
+    "Torque": 1190,
+    "TorquePeakRPM": "2400 - 3700",
+    "Transmission": "Automatic",
+    "Value": 107610,
+    "Weight": 1900,
+    "Years": {
+        "min": 2024,
+        "max": 2026
+    },
+    "defaultPaintName1": "Mineral Green"
+}

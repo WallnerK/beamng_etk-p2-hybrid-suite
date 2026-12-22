@@ -1,0 +1,29 @@
+{
+    "Configuration": "ActiveHybrid 40e Perf. xAllrad Offroad",
+    "Author": "Deuflhard",
+    "useSubCluster": true,
+    "vehicleSelectorSubCluster": "ActiveHybrid",
+    "SubModel": "ActiveHybrid",
+    "vehicleSelectorSubGroup": "ActiveHybrid 40e - I6 Gasoline",
+    "Population": 0,
+    "Body Style": "Wagon",
+    "Config Type": "Custom",
+    "Country": "Germany",
+    "Description": "Light offroad: 40e Performance with all-wheel drive, rear-axle steering, 17-inch tyres with taller sidewalls, an offroad level that raises the body by about 65 mm (lowers itself above 140 km/h), a rear differential that locks fully on wheel slip and steel underbody protection with a front underride ramp. System 678 PS / 820 Nm.",
+    "Drivetrain": "AWD",
+    "Fuel Type": "Gasoline",
+    "Induction Type": "Turbo",
+    "Power": 678,
+    "PowerPeakRPM": "6300 - 6700",
+    "Propulsion": "Hybrid",
+    "Torque": 820,
+    "TorquePeakRPM": "2500 - 5000",
+    "Transmission": "Automatic",
+    "Value": 94800,
+    "Weight": 1899,
+    "Years": {
+        "min": 2024,
+        "max": 2026
+    },
+    "defaultPaintName1": "Mineral Green"
+}

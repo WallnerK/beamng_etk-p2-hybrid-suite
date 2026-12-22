@@ -210,10 +210,6 @@ function M.initStage2(ctx)
     state.motorCurve and "real" or "FALLBACK", state.regenPeakNm))
 end
 
-function M.reset(ctx)
-  -- devices are rebuilt on reset
-  M.initStage2(ctx)
-end
 
 function M.getState()
   return {

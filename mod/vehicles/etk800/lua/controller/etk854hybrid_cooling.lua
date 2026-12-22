@@ -33,6 +33,10 @@
 -- (HUD: 1 < 0.6, 2 < 0.9, 3 >= 0.9 / failsafe), fanFailsafe 0/1, fanPowerW W,
 -- coolingExtraKW kW, ambientC C, fanSpin 0..1, fanSfx 0/1, wispType 0/46/48,
 -- wispCount n (since reset).
+--
+-- Software fault (a Lua error in an engine-called hook, see faultSafeState): the
+-- PWM emulation stops (duty / spin / power 0, sounds off, no wisps); the base
+-- failsafe fan stage keeps protecting the engine.
 
 local M = {}
 
@@ -620,11 +624,35 @@ local function getState()
   }
 end
 
+-- Fault containment of the engine-called hooks (etk854hybrid_util.faultGuard).
+-- Safe state = PWM fan emulation off: command, rotor, power and extra heat flow
+-- 0, fan loop and hiss stopped, no wisps, the dev coolant pin released. The
+-- emulation cannot hold a duty without its per-frame integration, so the safe
+-- cooling is the base model's own failsafe fan stage (untouched, see header);
+-- fanStage / fanFailsafe read 0 even while that stage runs. A vehicle reset
+-- re-arms the controller.
+local function faultSafeState()
+  S.duty, S.spin, S.running, S.onTime = 0, 0, false, 0
+  S.powerW, S.extraW, S.wispTick, S.wispType, S.wispRate, S.holdLeft = 0, 0, 0, 0, 0, 0
+  local sfx = S.sfxPlaying and S.sfx
+  local hiss = S.hissPlaying and S.hiss
+  S.sfxPlaying, S.sfxVol, S.hissPlaying = false, 0, false
+  publish(0, false)
+  if sfx then
+    obj:stopSFX(sfx)
+  end
+  if hiss then
+    obj:stopSFX(hiss)
+  end
+end
+
+local FG = require("controller/etk854hybrid/etk854hybrid_util").faultGuard("etk854hybrid_cooling", faultSafeState)
+
 M.init = init
-M.initSecondStage = initSecondStage
-M.initSounds = initSounds
-M.reset = reset
-M.updateGFX = updateGFX
+M.initSecondStage = FG.wrap("initSecondStage", initSecondStage)
+M.initSounds = FG.wrap("initSounds", initSounds)
+M.reset = FG.wrapReset("reset", reset)
+M.updateGFX = FG.wrap("updateGFX", updateGFX)
 M.getState = getState
 M.debugSetCoolant = debugSetCoolant
 

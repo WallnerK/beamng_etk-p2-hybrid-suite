@@ -8,12 +8,19 @@
 --
 -- No wheel-speed regulation; rates are slews of a capacity. Every GFX frame:
 --   1. preset OPEN / SPORT / TRACK / DRIFT from Driving Experience x DSC mode x
---      drivetrain (trailer mode caps at SPORT), slew the LSD fields towards it
+--      drivetrain, OFFROAD while the offroad level is ON / RAISING and below
+--      80 km/h (back above 90 km/h; beats all but DRIFT); trailer mode caps
+--      TRACK / DRIFT / OFFROAD at SPORT; slew the LSD fields towards it
 --   2. open the lock for ABS, DSC yaw braking and a held standstill
 --      (openRateFactor x faster)
 --   3. slip HOLD via activeLockCoef in DRIFT and SPORT + DTC, rear-driven only.
 --      Slip = rear MEAN vs undriven front: the lock torque does not change the
---      carrier speed, so no lock/unlock limit cycle as with a left/right PID
+--      carrier speed, so no lock/unlock limit cycle as with a left/right PID.
+--      OFFROAD (also AWD): per rear wheel, signed speed over its yaw kinematic
+--      speed; a locked axle shows none, so the hold latches while on throttle
+--      and releases after offroadHoldTimeS off throttle, or without slip at
+--      large steering / at cruising speed (no fast limit cycle); the hold also
+--      raises the drive coefficient to 0.5 (100 %)
 --   4. stock brake EDL "lockRear" per preset (its inner/outer wheel guess is
 --      wrong while countersteering)
 --
@@ -28,6 +35,10 @@
 --   _diffHeld (0/1, opened while held)
 -- Dev / QA: setOverride(name|nil), setHoldEnabled(bool|nil), getPresetDef(name),
 --   getState(), getPreset()
+--
+-- Software fault (a Lua error in an engine-called hook, see faultSafeState): the
+-- part's jbeam values = OPEN preset (no lock, stock brake EDL on), published as
+-- preset OPEN with lock 0.
 
 local M = {}
 M.type = "auxiliary"
@@ -47,6 +58,11 @@ local st = {
   hold = {slip = true, dtc = true, force = nil, lo = 0.06, hi = 0.15, attack = 6.0, release = 2.0,
           hardOpen = 10.0, holdS = 0.25, vMin = 4.0, brakeMax = 0.3, ycLockS = 0.5, hbFreeze = true,
           h = 0, below = 0, s = 0, elig = false, ycT = 99},
+  -- OFFROAD: fixed lock below lockOnMs (off above lockOffMs); slip hold, see updateOffroadHold
+  ofr = {on = true, lo = 0.10, hi = 0.25, attack = 8.0, release = 1.0, holdS = 1.0, vRef = 4.0,
+         vMax = 60 / 3.6, thr = 0.1, track = 1.58, offT = 0, noSlipT = 0,
+         lockOnMs = 80 / 3.6, lockOffMs = 90 / 3.6, low = true,
+         steerRel = 0.35, steerNoSlipS = 1.0, cruiseMs = 30 / 3.6, cruiseNoSlipS = 4.0},
   whl = nil
 }
 
@@ -75,8 +91,22 @@ local DEFAULTS = {
   OPEN = {preload = 0, power = 0.0, coast = 0.0, edl = true, hold = false},
   SPORT = {preload = 60, power = 0.30, coast = 0.10, edl = true, hold = false},
   TRACK = {preload = 100, power = 0.40, coast = 0.20, edl = false, hold = false},
-  DRIFT = {preload = 150, power = 0.50, coast = 0.35, edl = false, hold = true}
+  DRIFT = {preload = 150, power = 0.50, coast = 0.35, edl = false, hold = true},
+  OFFROAD = {preload = 120, power = 0.40, coast = 0.30, edl = true, hold = true}
 }
+
+-- Offroad level armed and below its speed gate (selfLeveling; nil elsewhere).
+local function offroadActive()
+  local o = electrics.values.etk854hybrid_offroad
+  return o == "ON" or o == "RAISING"
+end
+
+-- OFFROAD fixed lock only at low speed: on below lockOnMs, off above lockOffMs.
+local function offroadLowSpeed()
+  local o, v = st.ofr, abs(num(electrics.values.airspeed, 0))
+  if v > o.lockOffMs then o.low = false elseif v < o.lockOnMs then o.low = true end
+  return o.low
+end
 
 -- DSE drive-mode key "dsc" | "dtc" | "off"; fallback: the VCU's HUD label.
 local function dscKey()
@@ -106,6 +136,7 @@ end
 -- Driving Experience x DSC x drivetrain -> preset.
 local function selectPreset(key)
   st.trailerCapped = false
+  local low = offroadLowSpeed()
   if st.override then return st.override end
   local ev = electrics.values
   local sport = ev.etk854hybrid_deMode == "SPORT"
@@ -117,7 +148,8 @@ local function selectPreset(key)
   else
     p = "OPEN"
   end
-  if (p == "TRACK" or p == "DRIFT") and flag(ev.etk854hybrid_trailerMode) and st.presets[st.trailerCap] then
+  if p ~= "DRIFT" and low and offroadActive() then p = "OFFROAD" end
+  if (p == "TRACK" or p == "DRIFT" or p == "OFFROAD") and flag(ev.etk854hybrid_trailerMode) and st.presets[st.trailerCap] then
     p = st.trailerCap
     st.trailerCapped = true
   end
@@ -125,12 +157,16 @@ local function selectPreset(key)
 end
 
 -- Slip hold: DRIFT (preset "hold") with slipHold, or SPORT preset + SPORT
--- mode + DTC with dtcHold; rear-driven, no trailer.
+-- mode + DTC with dtcHold; rear-driven, no trailer. OFFROAD: any drivetrain,
+-- no trailer.
 local function holdEligible(name, p, key)
   local hd = st.hold
-  if st.trailerCapped or flag(electrics.values.etk854hybrid_trailerMode) or not isRearDriven() then
-    return false
+  if st.trailerCapped or flag(electrics.values.etk854hybrid_trailerMode) then return false end
+  if name == "OFFROAD" then
+    if hd.force ~= nil then return hd.force end
+    return p.hold and st.ofr.on
   end
+  if not isRearDriven() then return false end
   local slipOn, dtcOn = hd.slip, hd.dtc
   if hd.force ~= nil then slipOn, dtcOn = hd.force, hd.force end
   if p.hold then return slipOn end
@@ -156,13 +192,56 @@ local function wheelRefs()
   return st.whl
 end
 
+-- OFFROAD hold: latches on rear wheel slip from rest up to vMax, forward or
+-- reverse. Per rear wheel: signed wheelSpeed (forward +) minus its kinematic
+-- speed vx +- yaw * track / 2 (getYawAngularVelocity > 0 = clockwise = right
+-- turn; base esc.lua uses -yaw as "left +"), along the direction of travel
+-- (reverse gear: vx < 0). s = the faster wheel's slip, less a dragged (slower
+-- than kinematic) other wheel: a spinning inner OR outer wheel reads its spin,
+-- lock binding in a turn (one +, one -) and a locked axle read ~0.
+-- Release: holdS off throttle, or no slip for steerNoSlipS at |steering| >
+-- steerRel, or for cruiseNoSlipS above cruiseMs.
+local function updateOffroadHold(hd, hardOpen, dt)
+  local o, ev = st.ofr, electrics.values
+  local w = wheelRefs()
+  local v = abs(num(ev.airspeed, 0))
+  local s = 0
+  if w then
+    local yaw = (obj and obj.getYawAngularVelocity) and num(obj:getYawAngularVelocity(), 0) or 0
+    local dir = num(ev.gearIndex, 0) < 0 and -1 or 1
+    local vx, k = dir * v, 0.5 * yaw * o.track
+    local sl = dir * ((w.RL.wheelSpeed or 0) - (vx + k))
+    local sr = dir * ((w.RR.wheelSpeed or 0) - (vx - k))
+    s = max(0, max(sl, sr) + min(0, sl, sr)) / max(v, o.vRef)
+  end
+  hd.s, hd.below = s, 0
+  local thr = num(ev.throttle, 0) >= o.thr
+  if thr then o.offT = 0 else o.offT = o.offT + dt end
+  if s >= o.lo then o.noSlipT = 0 else o.noSlipT = o.noSlipT + dt end
+  if hardOpen or hd.ycT < hd.ycLockS or v > o.vMax or num(ev.gearIndex, 0) == 0 then
+    hd.h = max(0, hd.h - (hardOpen and hd.hardOpen or o.release) * dt)
+    return
+  end
+  local tgt = thr and max(0, min(1, (s - o.lo) / (o.hi - o.lo))) or 0
+  if tgt > hd.h then
+    hd.h = min(tgt, hd.h + o.attack * dt)
+  elseif o.offT > o.holdS or (o.noSlipT > o.steerNoSlipS and abs(num(ev.steering_input, 0)) > o.steerRel)
+      or (o.noSlipT > o.cruiseNoSlipS and v > o.cruiseMs) then
+    hd.h = max(0, hd.h - o.release * dt)
+  end
+end
+
 -- Slip hold h (0..1) -> activeLockCoef. s = rear MEAN vs undriven front MEAN.
-local function updateHold(name, p, key, absOn, ycOn, dt)
+local function updateHold(name, p, key, absOn, ycOn, held, dt)
   local hd, ev = st.hold, electrics.values
   if ycOn then hd.ycT = 0 else hd.ycT = min(99, hd.ycT + dt) end
   local elig = holdEligible(name, p, key)
   hd.elig = elig
   local hb = num(ev.parkingbrake, 0) >= 0.1
+  if elig and name == "OFFROAD" then
+    -- handbrake and the braked standstill open it too (no lock between held wheels)
+    return updateOffroadHold(hd, absOn or ycOn or num(ev.brake, 0) >= hd.brakeMax or hb or held, dt)
+  end
   local drift = name == "DRIFT"
   local hardOpen = absOn or ycOn or num(ev.brake, 0) >= hd.brakeMax or (hb and not drift)
   local s, moving = 0, false
@@ -260,6 +339,8 @@ local function updateGFX(dt)
   local ycOn = flag(ev.isYCBrakeActive)
   local r, c = st.rate, st.cur
   local tPre, tPow, tCoast = p.preload, p.power, p.coast
+  -- OFFROAD: the engaged hold also closes the drive coefficient to 100 %
+  if name == "OFFROAD" then tPow = tPow + (0.5 - tPow) * st.hold.h end
   if absOn or ycOn then
     tPre, tCoast = min(tPre, r.ivPreload), 0
     if ycOn then tPow = min(tPow, r.ycPower) end
@@ -280,7 +361,7 @@ local function updateGFX(dt)
   c.preload = slew(c.preload, tPre, r.preload, r.preload * k, dt)
   c.power = slew(c.power, tPow, r.power, r.power * k, dt)
   c.coast = slew(c.coast, tCoast, r.coast, r.coast * k, dt)
-  updateHold(name, p, key, absOn, ycOn, dt)
+  updateHold(name, p, key, absOn, ycOn, held, dt)
   applyDevice()
   applyEdl(p.edl)
   publish()
@@ -288,11 +369,13 @@ end
 
 local function snapToPreset()
   local key = dscKey()
+  st.ofr.low = true -- re-latched from the current speed by selectPreset
   st.preset = selectPreset(key)
   local p = st.presets[st.preset] or st.presets.OPEN
   local c, hd = st.cur, st.hold
   c.preload, c.power, c.coast = p.preload, p.power, p.coast
   hd.h, hd.below, hd.s, hd.ycT = 0, 0, 0, 99
+  st.ofr.offT, st.ofr.noSlipT = 0, 0
   hd.elig = holdEligible(st.preset, p, key)
   st.edlApplied = nil -- re-send from updateGFX
   if st.diff then applyDevice() end
@@ -328,6 +411,23 @@ local function init(jbeamData)
   hd.brakeMax = num(jbeamData.holdBrakeMax, hd.brakeMax)
   hd.ycLockS = max(0, num(jbeamData.holdYcLockoutS, hd.ycLockS))
   hd.hbFreeze = bool(jbeamData.driftHandbrakeFreeze, true)
+  local o = st.ofr
+  o.on = bool(jbeamData.offroadHold, true)
+  o.lo = num(jbeamData.offroadHoldSlipLo, o.lo)
+  o.hi = max(o.lo + 0.01, num(jbeamData.offroadHoldSlipHi, o.hi))
+  o.attack = max(0.01, num(jbeamData.offroadHoldAttackPerS, o.attack))
+  o.release = max(0.01, num(jbeamData.offroadHoldReleasePerS, o.release))
+  o.holdS = max(0, num(jbeamData.offroadHoldTimeS, o.holdS))
+  o.vMax = max(0, num(jbeamData.offroadHoldMaxKmh, o.vMax * 3.6)) / 3.6
+  o.thr = max(0, num(jbeamData.offroadHoldThrottle, o.thr))
+  o.track = max(0, num(jbeamData.offroadTrackR, o.track))
+  o.lockOnMs = max(0, num(jbeamData.offroadLockOnKmh, o.lockOnMs * 3.6)) / 3.6
+  o.lockOffMs = max(o.lockOnMs, num(jbeamData.offroadLockOffKmh, o.lockOffMs * 3.6) / 3.6)
+  o.steerRel = max(0, num(jbeamData.offroadReleaseSteer, o.steerRel))
+  o.steerNoSlipS = max(0, num(jbeamData.offroadReleaseSteerS, o.steerNoSlipS))
+  o.cruiseMs = max(0, num(jbeamData.offroadReleaseCruiseKmh, o.cruiseMs * 3.6)) / 3.6
+  o.cruiseNoSlipS = max(0, num(jbeamData.offroadReleaseCruiseS, o.cruiseNoSlipS))
+  o.offT, o.noSlipT, o.low = 0, 0, true
   local cap = jbeamData.trailerCapPreset
   st.trailerCap = (type(cap) == "string" and st.presets[cap]) and cap or "SPORT"
 
@@ -380,7 +480,7 @@ local function setOverride(name)
   return st.override
 end
 
--- Dev / QA: force the DRIFT and DTC slip hold on / off, nil = jbeam values.
+-- Dev / QA: force the DRIFT, DTC and OFFROAD slip hold on / off, nil = jbeam values.
 local function setHoldEnabled(on)
   if on == nil then st.hold.force = nil else st.hold.force = on and true or false end
   return st.hold.force
@@ -408,11 +508,36 @@ local function getState()
   }
 end
 
+-- Fault containment of the engine-called hooks (etk854hybrid_util.faultGuard).
+-- Safe state = the jbeam values of the part (its OPEN preset, the fail-safe
+-- without the scheduler): no preload, no lock coefficients, no slip hold, stock
+-- brake EDL on; all channels show preset OPEN with lock / hold / torques 0. A
+-- vehicle reset re-arms the controller.
+local function faultSafeState()
+  local c, hd = st.cur, st.hold
+  c.preload, c.power, c.coast = 0, 0, 0
+  hd.h, hd.below, hd.s, hd.elig = 0, 0, 0, false
+  st.preset, st.held = "OPEN", false
+  local ev = electrics.values
+  ev.etk854hybrid_diffPreset = "OPEN"
+  ev.etk854hybrid_diffLock = 0
+  ev.etk854hybrid_diffHold = 0
+  ev.etk854hybrid_diffAxleSlip = 0
+  ev.etk854hybrid_diffHoldElig = 0
+  ev.etk854hybrid_diffHeld = 0
+  ev.etk854hybrid_diffCapNm = 0
+  ev.etk854hybrid_diffLockNm = 0
+  if st.diff then applyDevice() end
+  applyEdl(true)
+end
+
+local FG = U.faultGuard("etk854hybrid_diffLock", faultSafeState)
+
 M.init = init
-M.initLastStage = initLastStage
-M.reset = reset
-M.resetLastStage = resetLastStage
-M.updateGFX = updateGFX
+M.initLastStage = FG.wrap("initLastStage", initLastStage)
+M.reset = FG.wrapReset("reset", reset)
+M.resetLastStage = FG.wrap("resetLastStage", resetLastStage)
+M.updateGFX = FG.wrap("updateGFX", updateGFX)
 M.setOverride = setOverride
 M.setHoldEnabled = setHoldEnabled
 M.getPresetDef = getPresetDef

@@ -1,0 +1,29 @@
+{
+  "etk854hybrid_lettering_chrome": {
+    "name": "etk854hybrid_lettering_chrome",
+    "mapTo": "etk854hybrid_lettering_chrome",
+    "class": "Material",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.85,
+          0.85,
+          0.85,
+          1
+        ],
+        "metallicFactor": 0.75,
+        "roughnessFactor": 0.35,
+        "pixelSpecular": true
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false,
+    "dynamicCubemap": true,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "translucentBlendOp": "None",
+    "version": 1.5
+  }
+}

@@ -852,12 +852,12 @@
     // Ball as _rise2 PLUS an active "pintle" coupler hyb_twp (no couplerLock
     // -> also released by the L key) for dollies and the tiltdeck pintle
     // tongue. ~0.11 m above the ball (see header), otherwise the trailer nose
-    // hangs ~0.25 m low. No pintle hook mesh in common.zip -> tow_shackle.
+    // hangs ~0.25 m low.
+    // Own mesh (etk854hybrid_equipment.dae) in part coordinates: ball centre
+    // on hyb_twb, hook throat on hyb_twp.
     "flexbodies": [
         ["mesh", "[group]:", "nonFlexMaterials"],
-        ["tow_hitch_a", ["hyb_towhitch_ball"], [], {"pos":{"x":0.0, "y":0.100, "z":0.040}, "rot":{"x":0, "y":0, "z":0}}],
-        ["tow_ball", ["hyb_towhitch_ball"], [], {"pos":{"x":0.0, "y":0.100, "z":0.135}, "rot":{"x":0, "y":0, "z":0}}],
-        ["tow_shackle", ["hyb_towhitch_ball"], [], {"pos":{"x":0.0, "y":0.170, "z":0.270}, "rot":{"x":0, "y":0, "z":0}}],
+        ["etk854hybrid_tow_combo", ["hyb_towhitch_ball"], [], {"pos":{"x":0.0, "y":0.0, "z":0.0}, "rot":{"x":0, "y":0, "z":0}, "scale":{"x":1, "y":1, "z":1}}],
     ],
     "slidenodes": [
         ["id:", "railName", "attached", "fixToRail", "tolerance", "spring", "strength", "capStrength"],

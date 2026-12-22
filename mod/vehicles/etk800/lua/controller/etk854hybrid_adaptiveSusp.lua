@@ -10,6 +10,9 @@
 -- switch here writes trailerMode / levelState (one writer per channel).
 --
 -- Publishes: etk854hybrid_suspMode (= deMode), etk854hybrid_suspFirmness [%]
+--
+-- Software fault (a Lua error in updateGFX or reset, see faultSafeState): the
+-- dampers stay on one static step, the one of the mode at that moment.
 
 local M = {}
 
@@ -152,6 +155,34 @@ local function reset()
   appliedIndex = nil
 end
 
+-- Fault containment of the engine-called hooks (etk854hybrid_util.faultGuard).
+-- Safe state = one static damper step: the step of the current mode (with the
+-- trailer floor of the last published trailer mode) is applied once, without
+-- the ramp, and kept; if that call fails too, the last applied step stays.
+-- suspFirmness always shows the applied step, suspMode the last mode seen.
+-- Without selfLeveling the manual trailer switch still publishes trailerMode
+-- (setTrailerMode); the damping no longer follows it. A vehicle reset re-arms
+-- the controller.
+local function faultSafeState()
+  local idx = modeIndex[currentMode] or defaultIndex
+  if electrics.values.etk854hybrid_trailerMode == 1 and T.trailerIndex > idx then
+    idx = T.trailerIndex
+  end
+  currentIndex = idx
+  if idx ~= appliedIndex then
+    applyIndex(idx)
+  end
+end
+
+local FG = require("controller/etk854hybrid/etk854hybrid_util").faultGuard("etk854hybrid_adaptiveSusp", faultSafeState)
+
+-- trailerMode channel after a software fault (updateGFX no longer writes it)
+local function publishTrailerOnFault()
+  if FG.fault then
+    electrics.values.etk854hybrid_trailerMode = T.manualTrailer == true and 1 or 0
+  end
+end
+
 local function trailerMessage(on)
   guihooks.message(on and "Trailer mode ON (firmer damping)" or "Trailer mode OFF", 3, "etk854hybrid_level")
 end
@@ -173,6 +204,7 @@ local function setTrailerMode(b)
   if (T.manualTrailer == true) ~= old then
     trailerMessage(T.manualTrailer == true)
   end
+  publishTrailerOnFault()
 end
 
 local function toggleTrailerMode()
@@ -183,6 +215,7 @@ local function toggleTrailerMode()
   end
   T.manualTrailer = not (T.manualTrailer == true)
   trailerMessage(T.manualTrailer)
+  publishTrailerOnFault()
 end
 
 local function getTrailerMode()
@@ -202,8 +235,8 @@ local function getLevelState()
 end
 
 M.init = init
-M.reset = reset
-M.updateGFX = updateGFX
+M.reset = FG.wrapReset("reset", reset)
+M.updateGFX = FG.wrap("updateGFX", updateGFX)
 M.setTrailerMode = setTrailerMode
 M.toggleTrailerMode = toggleTrailerMode
 M.getTrailerMode = getTrailerMode
