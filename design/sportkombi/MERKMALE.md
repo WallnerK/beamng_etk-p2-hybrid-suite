@@ -25,7 +25,7 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 |---|---|---|
 | Radstand, Länge | Wie F11, auf 1 bis 2 cm genau | Vorschlag |
 | Spur | Etwas breiter als beim F11 | fest |
-| Spur: Maß | Vorn 1630, hinten 1650 mm (+30 / +24) | Vorschlag |
+| Spur: Maß | Vorn 1630, hinten 1650 mm (+30 / +24); so im Modell | Vorschlag |
 | Breite | Türen wie F11 (1860), an den hinteren Radläufen rund 1945 mm. Grund: 1650 Spur + 285 Reifen = 1935 mm über die Reifen | Vorschlag |
 | Höhe | 1450 mm, also etwas tiefer | Vorschlag |
 | Haltung | Lange Haube, kurzer Überhang vorn, Kabine weit hinten | Vorschlag |
@@ -76,6 +76,12 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 
 ## Werkzeuge in diesem Ordner
 `leuchten.py` und `leuchten_render.py` bauen und zeigen Scheinwerfer und Rückleuchte (Entwurf 1).
-`auto.py` setzt die Leuchten in eine ganze Probekarosserie (Probe 1); darin ist alles ohne Status **fest** nur Platzhalter.
+`auto.py` (Probe 1) ist verworfen: Linien und Proportionen passten nicht.
+
+**Aktueller Stand: `karosserie/`.** Die Form ist aus Fotos eines F11 LCI vermessen; die Fotos selbst liegen nicht im Repository.
+`flaeche.py` ist die Karosseriefläche, `linien.py` die abgelesenen Fugen und Umrisse, `f11.py` baut das ganze Auto, `export.py` schreibt GLB.
+Bauen: `python karosserie/f11.py auto.npz`, danach `python karosserie/export.py auto.npz auto.glb`.
+Noch Vorschlag: Dunkelgrün, Lage des Zierstreifens, Frontöffnungen, schwarze Reling und Fensterrahmen.
+Noch offen: Innenraum, getrennte bewegliche Teile, spieltaugliches Netz, Struktur (jbeam).
 `kombi.py` (Karosserie-Generator), `entwuerfe.py` (drei Probeformen, verworfen) und `render.py`
 (Vorschaubilder) sind Hilfsmittel und keine Designvorgabe.
