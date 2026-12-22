@@ -1,0 +1,7 @@
+partdown 2
+assembly "Sportkombi Karosserieteile" {
+  use hood = part("hood.part")
+  use fender_right = part("fender.part")
+  joint hood_place = fixed(world, hood.origin_frame, same_way: true)
+  joint fender_place = fixed(world, fender_right.origin_frame, same_way: true)
+}
