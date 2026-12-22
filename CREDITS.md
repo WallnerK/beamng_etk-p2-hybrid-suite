@@ -3,6 +3,8 @@
 - **Mod:** Deuflhard
 - **Base vehicle, engines, sounds, tow hitch and cargo models:** BeamNG.drive by BeamNG GmbH.
   The mod uses them from the base game and ships none of them.
+- **Combination ball + pintle hook and trunk air compressor models:** made for this mod
+  (`etk854hybrid_equipment.dae`).
 - **Modified BeamNG code** under the bCDDL 1.1, as marked in the file headers.
 - **Inline e-machine device:** `etk854hybrid_motorShaft.lua` builds partly on `motorShaft.lua`
   by NiZhaZi (NZZ) from the "E-CVT Hybrid Vivace" mod,
