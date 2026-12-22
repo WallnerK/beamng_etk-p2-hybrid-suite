@@ -3,7 +3,7 @@ Half body (x >= 0); viewers mirror it. Surfaces are lofted rings, features are
 cut into them as signed-distance regions, so every panel edge stays editable."""
 import numpy as np
 from scipy.interpolate import PchipInterpolator as Pchip
-PAINT,GLASS,GLOSS,PLASTIC,METAL,LAMP,TAIL,TYRE,RIM,MESH,GAP,LENS,BRAKE=range(13)
+PAINT,GLASS,GLOSS,PLASTIC,METAL,LAMP,TAIL,TYRE,RIM,MESH,GAP,LENS,BRAKE,STRIPE=range(14)
 sm=lambda a,b,x:(lambda t:t*t*(3-2*t))(np.clip((x-a)/(b-a),0,1))
 curve=lambda pts:(lambda p:(lambda y:p(np.clip(y,pts[0][0],pts[-1][0]))))(Pchip(*zip(*pts)))
 
@@ -30,7 +30,7 @@ def grid(P,part,extra=None,flip=False):
 
 def split(T,M,f,mat,mask):
     """Cut soup T along f=0; triangles with f<0 and mask get mat (None = removed)."""
-    F=f(T[...,:3]); neg=F<0; k=neg.sum(1); k=np.where(mask,k,0)
+    F=np.ones(T.shape[:2]);F[mask]=f(T[mask][...,:3]); neg=F<0; k=neg.sum(1); k=np.where(mask,k,0)
     out=[T[k==0]];om=[M[k==0]]
     def add(t,inside,m):
         if inside and mat is None:return
@@ -136,6 +136,8 @@ def build(c):
     for wy,amp in((FA,c['flare'][0]),(RA,c['flare'][1])):
         d=np.hypot(low[...,1]-wy,low[...,2]-R); side=sm(.55,.75,low[...,0])
         low[...,0]+=amp*side*(1-sm(c['arch']+.01,c['arch']+c['flare_w'],d))**c['flare_p']
+    if c.get('post'): low=c['post'](low,seg)
+    c['_low'],c['_seg']=low,seg
     P5=low[-1]; w5=lambda y:np.interp(y,P5[seg==2,1],P5[seg==2,0]); z5=lambda y:np.interp(y,P5[:,1],P5[:,2]); Zc=curve(c['hood'])
     deck=lambda x,y:z5(y)+(Zc(y)-z5(y))*(1-np.clip(np.abs(x)/w5(y),0,1)**c['hood_p'])
     s=np.linspace(1,0,34)[:,None];yc=np.clip(P5[:,1],yF+.55,yR-.3)
@@ -144,7 +146,7 @@ def build(c):
     if c.get('dome'): dk[...,2]+=c['dome']*np.exp(-((X-.33)/.13)**2)*sm(yF+.35,yF+.8,Y)
     # ---- greenhouse: base -> roof edge -> centre line
     g=c['gh'];B,sg=ring(g['W0'],g['yf0'],g['yr0'],g['cf0'],g['cr0'],.10,.09,g['tf'],g['tr0']);E_,_=ring(g['W1'],g['yf1'],g['yr1'],g['cf1'],g['cr1'],.10,.09,g['tf1'],g['tr1'])
-    Zr=curve(c['roof']);B=np.column_stack([B,np.minimum(deck(B[:,0],B[:,1]),2)-.06]);ed=g['edge'];Ee=np.column_stack([E_,Zr(E_[:,1])-ed])
+    Zr=curve(c['roof']);B=np.column_stack([B,np.minimum(deck(B[:,0],B[:,1]),2)-c.get('sink',.06)]);ed=g['edge'];Ee=np.column_stack([E_,Zr(E_[:,1])-ed])
     Sx=np.column_stack([0*E_[:,0],np.clip(E_[:,1],g['yf1']+.3,g['yr1']-.25)]);k=.09
     A1=Ee+(B-Ee)*k*1.0; A2=np.column_stack([Ee[:,:2]+(Sx-Ee[:,:2])*.16]);A2=np.column_stack([A2,Zr(A2[:,1])-ed*.84**2])
     v=np.linspace(0,1,36)[:,None,None];side=B+(A1-B)*v;side[...,0]+=g['bulge']*4*(v*(1-v))[...,0]*np.where(sg==2,1,.6)*np.minimum(1,B[:,0]/.3)
@@ -160,9 +162,9 @@ def build(c):
         q=cen();T,M=split(T,M,lambda p:np.hypot(p[...,1]-wy,p[...,2]-R)-c['arch'],None,(part()==0)&(q[:,0]>.5))
     for f,mat,where in c['cuts'](c):
         q,n,p=cen(),nr(),part()
-        mk={'side':(p==0)&(abs(n[:,0])>.45)&(q[:,0]>.5),'low':p==0,'front':(p==0)&(q[:,1]<FA-c['arch']-.045)&(n[:,1]<-.05),'nose':(p<=1)&(q[:,1]<yF+.9),'rear':(p==0)&(q[:,1]>RA+c['arch']+.09)&(n[:,1]>.03),'deck':(p==1)&(q[:,1]<g['yf0']+.45),
+        mk={'skin':p==0,'side':(p==0)&(abs(n[:,0])>.45)&(q[:,0]>.5),'low':p==0,'front':(p==0)&(q[:,1]<FA-c['arch']-.045)&(n[:,1]<-.05),'nose':(p<=1)&(q[:,1]<yF+.9),'rear':(p==0)&(q[:,1]>RA+c['arch']+.09)&(n[:,1]>.03),'deck':(p==1)&(q[:,1]<g['yf0']+.45),
             'win':(p==2)&(n[:,0]>.55),'shield':(p==2)&(n[:,1]<-.25)&(q[:,1]<g['yf1']+.4),'back':(p==2)&(n[:,1]>.2)&(q[:,1]>g['yr1']-.25),'roof':(p==2)&(n[:,2]>.6),'gate':(p!=1)&(q[:,1]>yR-.75)}[where]
-        if where!='low':T,M,mk=refine(T,M,f,mk,.007 if where!='roof' else .02)
+        if where not in('low','skin'):T,M,mk=refine(T,M,f,mk,.007 if where!='roof' else .02)
         T,M=split(T,M,f,mat,mk)
     parts=[(T,M)]
     # arch liners

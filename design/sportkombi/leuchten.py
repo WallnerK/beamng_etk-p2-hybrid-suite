@@ -45,11 +45,13 @@ def segs(L,path,w,d,name,n=8,gap=.0022):
     for i in range(n):
         q=p[i*12:i*12+13].copy();e=(q[1]-q[0]);e/=np.linalg.norm(e);q[0]+=e*gap/2;q[-1]-=e*gap/2;L.bar(q,w,d,f'{name}{i}')
 
-def headlight():
-    S=Skin([(.34,0),(.50,.018),(.65,.055),(.78,.125),(.87,.235),(.915,.38),(.93,.60)],.38,1);L=Lamp(S)
+def headlight(skin=None):
+    S=skin or Skin([(.34,0),(.50,.018),(.65,.055),(.78,.125),(.87,.235),(.915,.38),(.93,.60)],.38,1);L=Lamp(S)
     top=[(.045,.046),(.13,.062),(.25,.079),(.38,.096),(.50,.111),(.60,.120)];bot=[(.628,.1195),(.59,.104),(.50,.060),(.40,.010),(.355,-.013),(.33,-.0165),(.20,-.0175),(.095,-.017),(.066,-.012),(.040,.030)]
     O=smooth(top+bot+top[:1],3)[:-1];f=poly(O);bx=(.02,.66,-.05,.15)
-    L.sheet(poly(O,.004),.0,'paint',(-.02,.74,-.16,.24),.007,hole=True);L.sweep(O,[(.0045,-.0002),(.0045,.02),(-.0005,.02),(-.0005,.001)],'gap',True)
+    L.O=O
+    if not skin:L.sheet(poly(O,.004),.0,'paint',(-.02,.74,-.16,.24),.007,hole=True)
+    L.sweep(O,[(.0045,-.0002),(.0045,.02),(-.0005,.02),(-.0005,.001)],'gap',True)
     L.sheet(f,.001,'glass',bx);L.sweep(O,[(0,.002),(-.003,.030),(-.005,.075)],'house',True);L.sheet(poly(O,.0),.072,'house',bx)
     # stepped bezel: dark plate with a satin blade that runs out towards the wing
     for i in range(5):
@@ -57,21 +59,23 @@ def headlight():
         L.bar(resample([(a,z0),((a+b)/2,(z0+z1)/2-.003),(b,z1)],24),.0045,.030+.004*i,'satin' if i%2==0 else 'bezel',.030)
     for s,z,R in((.150,.0225,.0350),(.292,.0355,.0395)):
         x=S.c(s)[0];ring=np.linspace(0,2*np.pi,60);cand=[]
-        ss=np.interp(x+R*np.cos(ring),S.c(S.L)[:,0],S.L);y=S(ss,z+R*np.sin(ring),.012)[:,1].max();c=(x,y,z)
+        ss=np.interp(x+R*np.cos(ring),S.c(S.L)[:,0],S.L);y=S(ss,z+R*np.sin(ring),.012)[:,1].max();c=(x,y,z+getattr(S,'z0',0))
         L.lathe(c,[(R+.0035,.05),(R+.0035,.003),(R+.001,.001)],'bezel');a=np.linspace(0,np.pi,9)
         L.lathe(c,[(R+.001,.004)]+[(R-.0025+.0035*np.cos(q),.002-.0035*np.sin(q)) for q in a]+[(R-.006,.004)],'drl')
         L.lathe(c,[(R-.006,.004),(R-.008,.006),(R-.0085,.012),(R-.011,.013),(R-.0125,.022),(R*.70,.026)],'chrome');L.lathe(c,[(R*.70,.026),(R*.70,.014),(R*.655,.012)],'satin')
         r=R*.655;q=np.linspace(np.pi/2,0,12);L.lathe(c,[(r*np.sin(v),.014-.012*np.cos(v)) for v in q],'beam')
     br=resample([(.062,.0385),(.13,.0525),(.25,.0695),(.38,.0865),(.50,.1015),(.578,.1105)],97);L.sweep(br,[(-.0055,.030),(-.0055,.010),(.0055,.010),(.0055,.030)],'bezel');segs(L,br,.0062,.008,'blink')
     return L
-def taillight():
-    S=Skin([(.26,0),(.46,-.010),(.64,-.040),(.78,-.105),(.865,-.21),(.905,-.35),(.92,-.56)],.16,-1);L=Lamp(S)
+def taillight(skin=None):
+    S=skin or Skin([(.26,0),(.46,-.010),(.64,-.040),(.78,-.105),(.865,-.21),(.905,-.35),(.92,-.56)],.16,-1);L=Lamp(S)
     top=[(.055,.066),(.20,.083),(.36,.096),(.50,.102),(.62,.100),(.715,.090)];bot=[(.735,.078),(.69,.045),(.62,.005),(.54,-.022),(.43,-.026),(.30,-.010),(.17,.018),(.07,.044)]
     O=smooth(top+bot+top[:1],3)[:-1];bx=(.02,.78,-.05,.13);f=poly(O)
-    L.sheet(poly(O,.0035),.0,'paint',(-.04,.86,-.18,.22),.007,hole=True);L.sweep(O,[(.004,-.0002),(.004,.02),(-.0005,.02),(-.0005,.001)],'gap',True)
+    L.O=O
+    if not skin:L.sheet(poly(O,.0035),.0,'paint',(-.04,.86,-.18,.22),.007,hole=True)
+    L.sweep(O,[(.004,-.0002),(.004,.02),(-.0005,.02),(-.0005,.001)],'gap',True)
     L.sheet(f,.001,'smoke',bx);L.sweep(O,[(0,.002),(-.003,.03),(-.005,.06)],'house',True);L.sheet(poly(O,.0),.058,'house',bx)
     # tailgate shut line through the lamp and down the panel
-    L.sweep(resample([(.352,.23),(.340,.10),(.330,-.03),(.322,-.18)],50),[(-.0022,-.0006),(0,-.0008),(.0022,-.0006)],'gap')
+    L.sweep(resample([(.352,.23),(.340,.10),(.330,-.03),(.322,-.18)] if not skin else [(.341,.105),(.330,-.03)],50),[(-.0022,-.0006),(0,-.0008),(.0022,-.0006)],'gap')
     def ell(so,zt,zb,r,si): # slanted outer stroke, rounded corner, foot towards the centre
         A,K,B=np.array([(so+.34*(zt-zb),zt),(so,zb),(si,zb+.004)]);p=K+(A-K)/np.linalg.norm(A-K)*r;q=K+(B-K)/np.linalg.norm(B-K)*r;t=np.linspace(0,1,16)[:,None]
         return np.r_[[A],(1-t)**2*p+2*t*(1-t)*K+t*t*q,[B]]

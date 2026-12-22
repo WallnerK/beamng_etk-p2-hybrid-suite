@@ -76,5 +76,6 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 
 ## Werkzeuge in diesem Ordner
 `leuchten.py` und `leuchten_render.py` bauen und zeigen Scheinwerfer und Rückleuchte (Entwurf 1).
+`auto.py` setzt die Leuchten in eine ganze Probekarosserie (Probe 1); darin ist alles ohne Status **fest** nur Platzhalter.
 `kombi.py` (Karosserie-Generator), `entwuerfe.py` (drei Probeformen, verworfen) und `render.py`
 (Vorschaubilder) sind Hilfsmittel und keine Designvorgabe.
