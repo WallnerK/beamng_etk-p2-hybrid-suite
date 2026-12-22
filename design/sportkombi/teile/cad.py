@@ -4,7 +4,7 @@ PJ=Path(__file__).parent
 NAME=dict(hood='Motorhaube',fender='Kotflügel rechts',door_front='Vordertür rechts',door_rear='Hintertür rechts',quarter='Seitenwand rechts',roof='Dach',tailgate='Heckklappe',bumper_front='Stoßfänger vorn',bumper_rear='Stoßfänger hinten')
 WHAT=dict(hood='Shut line: nose, headlamps, fenders and windscreen',fender='Wheel arch, bumper seam, headlamp, hood gap, door gap and side vent',door_front='Door gaps, sill and window line',door_rear='Door gaps, sill and window line',quarter='Sill, rear door gap, wheel arch, bumper seam, tail lamp, tailgate, windows, roof and windscreen pillar',roof='Windscreen, roof joints and tailgate',tailgate='Outer gap; the holes are the rear window and the tail lamps',bumper_front='Hood gap, headlamp, seam, wheel arch; the holes are grille and intakes',bumper_rear='Wheel arch, seam, tail lamp, tailgate gap and diffuser opening')
 AX=dict(hood=(0,0,1),roof=(0,0,1),fender=(0,1,0),door_front=(0,1,0),door_rear=(0,1,0),quarter=(-.25,.85,.45),tailgate=(-.9,0,.44),bumper_front=(.75,.66,0),bumper_rear=(-.75,.66,0)) # look direction (X,L,Z)
-FOLD=dict(roof=4,bumper_front=3,bumper_rear=4)      # shorter where the neighbour folds in another direction, so the two don't meet
+FOLD=dict(quarter=7,roof=4,bumper_front=3,bumper_rear=4)      # shorter where the neighbour folds in another direction, so the two don't meet
 STEP=dict(quarter=(95,48),bumper_front=(62,44),bumper_rear=(62,44),tailgate=(60,42),hood=(95,75),roof=(105,80),fender=(75,46),door_front=(105,46),door_rear=(100,46))
 conv=lambda Q:np.stack([-Q[...,1],1484-Q[...,0],Q[...,2]],-1)
 f2=lambda v:('%.2f'%v).replace('-0.00','0.00')

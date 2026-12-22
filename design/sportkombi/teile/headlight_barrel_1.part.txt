@@ -1,0 +1,15 @@
+partdown 2
+part "Lampentopf Abblendlicht rechts" {
+  material "PBT" (density: 0.0013 g/mm3)
+  color "#8a8d92"
+  made by injection_mold
+
+  // Barrel with the stepped dark throat
+  // The half section turns about the lamp's own axis, which points straight ahead
+  frame axis_frame = place(origin: [-772.44, -1999.52, 712.83], z: [1, 0, 0], x: [0, 0, 1])
+  sketch half_section on axis_frame { half = polygon([[50.2, -5.0], [51.6, -7.0], [51.6, -23.0], [51.0, -24.0], [51.0, -90.0], [48.5, -90.0], [48.5, -42.0], [32.9, -42.0], [32.9, -20.0], [34.8, -20.0], [34.8, -34.0], [38.0, -20.0], [41.0, -18.0], [42.5, -6.5], [50.2, -6.5]]) }
+  body = revolve(half_section, axis: y)
+
+  // Car axes: middle of the wheelbase, on the ground, nose toward the front
+  frame origin_frame = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

@@ -37,7 +37,8 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 | Scheinwerfer: Umriss | Wie F11, etwas schmaler | Vorschlag |
 | Scheinwerfer: Tagfahrlicht | Runde Ringe wie beim F11 LCI | fest |
 | Scheinwerfer: Blinker | Eine Linie, wie beim F11 LCI | fest |
-| Scheinwerfer: Innenleben | Getrennte Linsen, Lichtleiter, dunkles Gehäuse, eigenes Klarglas | Vorschlag |
+| Scheinwerfer: Lage der Blinkerlinie | Oben über beiden Ringen, durchgehend | Vorschlag |
+| Scheinwerfer: Innenleben | Zwei Linsen (außen Abblend-, innen Fernlicht) in dunklem Gehäuse mit Klarglas; so im Modell | Vorschlag |
 | Grill | Zweigeteilt wie das Vorbild oder eigene Form? Rahmen Chrom oder schwarz? | offen |
 | Stoßfänger | Drei Lufteinlässe | Vorschlag |
 | Frontlippe | Tief, durchgehend, Alpina-ähnlich | Vorschlag |
@@ -61,6 +62,7 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 |---|---|---|
 | Rückleuchten: Umriss | Flach, über die Kante in die Seite gezogen | Vorschlag |
 | Rückleuchten: Lichtgrafik | L-Form wie beim F11 | fest |
+| Rückleuchten: Ausführung | Zwei schmale L-Bögen, in der Heckklappe als zwei Balken weitergeführt; dunkelrotes Rauchglas; so im Modell | Vorschlag |
 | Blinker vorn und hinten | Lauflicht | Vorschlag |
 | Dachkante | Flach auslaufend mit dezenter Spoilerlippe | Vorschlag |
 | Diffusor | Deutlich ausgeprägt, ähnlich aktuellem M5 oder M3 Touring | fest |
@@ -75,7 +77,7 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 | Innenraum | Eigener Durchgang nach der Außenform | Vorschlag |
 
 ## Werkzeuge in diesem Ordner
-`leuchten.py` und `leuchten_render.py` bauen und zeigen Scheinwerfer und Rückleuchte (Entwurf 1).
+`leuchten.py` und `leuchten_render.py` sind der alte Entwurf 1 der Leuchten. Aktuell ist `teile/licht.py`.
 `auto.py` (Probe 1) ist verworfen: Linien und Proportionen passten nicht.
 
 **Aktueller Stand: `karosserie/`.** Die Form ist aus Fotos eines F11 LCI vermessen; die Fotos selbst liegen nicht im Repository.

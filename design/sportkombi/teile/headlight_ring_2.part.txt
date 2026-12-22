@@ -1,0 +1,15 @@
+partdown 2
+part "Tagfahrlichtring Fernlicht rechts" {
+  material "Polycarbonate" (density: 0.0012 g/mm3)
+  color "#f4f8ff"
+  made by injection_mold
+
+  // Daytime running light: round ring
+  // The half section turns about the lamp's own axis, which points straight ahead
+  frame axis_frame = place(origin: [-651.68, -2150.72, 703.35], z: [1, 0, 0], x: [0, 0, 1])
+  sketch half_section on axis_frame { half = polygon([[45.4, -3.0], [45.3, -2.2], [45.0, -1.5], [44.6, -0.9], [44.0, -0.4], [43.3, -0.1], [42.6, 0.0], [41.9, -0.1], [41.2, -0.4], [40.6, -0.9], [40.2, -1.5], [39.9, -2.2], [39.8, -3.0], [39.8, -6.0], [45.4, -6.0]]) }
+  body = revolve(half_section, axis: y)
+
+  // Car axes: middle of the wheelbase, on the ground, nose toward the front
+  frame origin_frame = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

@@ -26,12 +26,13 @@ def spacing(f,p,ax,lo,hi,tol):
     return run(b[ax],b[ax+2])
 CR={'hood':lambda f:np.stack([np.linspace(2150,3790,200),kx(np.linspace(2150,3790,200))],1)}
 MITTE=dict(tailgate=(0,0.),bumper_front=(0,0.),bumper_rear=(0,SL),hood=(1,0.),roof=(1,0.))
-LEV=dict(A=dict(lo=(38,9),dreh=(8,7.),hi=(115,62),tol=.6,ot=.45,mx=130,win=9.))
+LEV=dict(A=dict(lo=(27,8),dreh=(5.5,5.),hi=(80,45),tol=.35,ot=.3,mx=90,win=6.))
 def nodes(name,f,p,o):
     U=spacing(f,p,0,o['lo'],o['hi'],o['tol']);V=spacing(f,p,1,o['lo'],o['hi'],o['tol'])
     return U,V
 def mesh(name,o=LEV['A'],rim=True,back=False):
     f,p,_=P[name]
+    if name in('quarter','bumper_rear'):o={**o,'dreh':(4,4.),'hi':(60,36)}
     if back:p=p.buffer(5)       # dark strip behind the shut lines, only for the pictures
     U,V=nodes(name,f,p,o);near=.42*o['lo'][1]+(4 if name!='tailgate' else 1);cr=[]
     if name=='tailgate':V=V[[v>p.bounds[1]+45 or min(p.exterior.distance(Point(u,v)) if p.contains(Point(u,v)) else 0 for u in U if 5<u<430)>near for v in V]]   # no half rows at the lower edge
@@ -39,8 +40,11 @@ def mesh(name,o=LEV['A'],rim=True,back=False):
     if name in CR:cr=[CR[name](f)]
     if name=='tailgate':     # edges of the number plate pocket
         a_=lambda z,s:300-.15*(880-z)+s
-        for s,lo_,hi_ in((19,738,891),(0,752,884),(-17,765,877)):
-            q=np.array([(l,lo_) for l in np.r_[0,U[(U>5)&(U<a_(lo_,s)-9)],a_(lo_,s)]]+[(a_(z,s),z) for z in np.linspace(lo_,hi_,6)[1:-1]]+[(l,hi_) for l in np.r_[a_(hi_,s),U[(U>5)&(U<a_(hi_,s)-9)][::-1],0]]);cr.append((f.uv(q,(1,2),lambda Q:Q[:,2]<1000)))
+        def ecke(p0,p1,p2):       # rounded corner
+            t=np.linspace(0,1,6)[:,None];return [tuple(x) for x in (1-t)**2*np.array(p0)+2*t*(1-t)*np.array(p1)+t*t*np.array(p2)]
+        for t_,r_ in((.02,9),(.27,17),(.5,19),(.73,17),(.98,9)):
+            s,lo_,hi_=19-38*t_,737+30*t_,892-16*t_;ao,au=a_(hi_,s),a_(lo_,s);Ul=U[(U>5)&(U<au-r_-9)];Uh=U[(U>5)&(U<ao-r_-9)]
+            q=np.array([(l,lo_) for l in np.r_[0,Ul]]+ecke((au-r_,lo_),(au,lo_),(a_(lo_+r_,s),lo_+r_))+[(a_(z,s),z) for z in np.linspace(lo_+r_,hi_-r_,5)[1:-1]]+ecke((a_(hi_-r_,s),hi_-r_),(ao,hi_),(ao-r_,hi_))+[(l,hi_) for l in np.r_[Uh[::-1],0]]);cr.append((f.uv(q,(1,2),lambda Q:Q[:,2]<1000)))
     if f.post and name in('fender','quarter','bumper_front','bumper_rear'):
         for x,z,a,b in RAD:
             if name in(('fender','bumper_front') if x>1000 else('quarter','bumper_rear')):
@@ -52,6 +56,8 @@ def mesh(name,o=LEV['A'],rim=True,back=False):
         # corners first, so no corner is rounded off
         a=np.roll(c,3,0)-c;b=np.roll(c,-3,0)-c;an=(a*b).sum(1)/np.linalg.norm(a,axis=1)/np.linalg.norm(b,axis=1);i0=int(an.argmax());c=np.roll(c,-i0,0);c=np.r_[c,c[:1]];h_=len(c)//2;an=np.roll(an,-i0)[h_-len(c)//5:h_+len(c)//5];h_=h_-len(c)//5+int(an.argmax())
         rings.append(np.r_[dp(f,c[:h_+1],o['ot'],o['mx']),dp(f,c[h_:],o['ot'],o['mx'])[1:]])
+        if f.post:                 # nothing on the outline inside the slope of the arch lip, else its tilted normal shows as a spot
+            q_=rings[-1];b_=bogen(f.raw(q_));K_=~((b_>10.5)&(b_<21.5));K_[[0,-1]]=True;rings[-1]=q_[K_]
     if name in MITTE:          # points on the centre line sit on the rows, so both halves shade alike
         ax,m=MITTE[name];Z=V if ax==0 else U
         for i,r in enumerate(rings):

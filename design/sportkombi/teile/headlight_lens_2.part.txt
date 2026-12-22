@@ -1,0 +1,15 @@
+partdown 2
+part "Linse Fernlicht rechts" {
+  material "Glass" (density: 0.0025 g/mm3)
+  color "#9fb4c4"
+  made by injection_mold
+
+  // Projector lens
+  // The half section turns about the lamp's own axis, which points straight ahead
+  frame axis_frame = place(origin: [-651.68, -2150.72, 703.35], z: [1, 0, 0], x: [0, 0, 1])
+  sketch half_section on axis_frame { half = polygon([[0.0, -9.0], [3.4, -9.1], [7.1, -9.4], [10.6, -10.0], [14.0, -10.8], [17.1, -11.8], [19.9, -13.0], [22.4, -14.4], [24.5, -16.0], [26.2, -17.6], [27.4, -19.3], [28.1, -21.2], [28.4, -23.0], [28.4, -28.0], [0.0, -28.0]]) }
+  body = revolve(half_section, axis: y)
+
+  // Car axes: middle of the wheelbase, on the ground, nose toward the front
+  frame origin_frame = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

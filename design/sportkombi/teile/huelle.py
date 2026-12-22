@@ -23,13 +23,17 @@ _I=Pc(F.st,_I,axis=0)(F.SG);_I=gaussian_filter(_I,(8,1.),mode='nearest');_R=RB(F
 F.INS=lambda s,z,grid=False:_R(s,_wv(z,zc(s)),grid=False)
 # --- hood with crisp edges
 kx=lambda x:np.interp(x,[2300,3750],[430,250])
-def hood(x,y):
-    l=np.abs(y);c=F.hc(x);e=F.he(x);z=c-(c-e)*(l/740)**2.3;k=kx(x);a=np.clip((3790-x)/450,0,1)*np.clip((x-2150)/350,0,1)
-    return z+8*a*np.where(l<k,.45+.55*(l/k)**5,np.exp(-np.maximum(l-k,0)/50))
+_ss=lambda t:(lambda t:t*t*t*(t*(6*t-15)+10))(np.clip(t,0,1))
+hood0=lambda x,y:F.hc(x)-(F.hc(x)-F.he(x))*(np.abs(y)/740)**2.3
+def sicke(x,l):             # the two creases: height above the plain hood, fading without a step at both ends
+    k=kx(x);return 8*_ss((3790-x)/520)*_ss((x-2130)/420)*np.where(l<k,.45+.55*(l/k)**5,np.exp(-np.maximum(l-k,0)/50))
+hood=lambda x,y:hood0(x,y)+sicke(x,np.abs(y))
 F.hood=hood
 _low=F.lower
 def lower(x,y,z,ds=None):   # without the grip hollows: they come with the door handles
     f=_low(x,y,z,ds)
+    for ax,az,r_,am in F.ARCH:   # same flare round the arches, but without the jump in curvature at its inner end
+        t=np.clip(1-(np.hypot(x-ax,z-az)-r_-6)/225,0,1);f=f+am*((t*t*(3-2*t))**1.4-_ss(t)**1.4)
     for hx,hz in((1355,874),(350,894)):q=np.clip(1-((x-hx)/128)**2-((z-hz)/46)**2,0,1);f=f-20*q*q
     return f
 F.lower=lower
@@ -122,3 +126,22 @@ def oben(x0,x1,fn,cache):
         for _ in range(30):m=(lo+hi)/2;s=fn(A,B,m)<0;lo=np.where(s,m,lo);hi=np.where(s,hi,m)
         P=np.stack([A,B,lo],-1);np.savez(TMP/cache,P=P)
     f=Fam(x,l,P,False);f.sgn=1;f.sgn=np.sign(f.normal(np.array([[(x0+x1)/2,100.]]))[0,2]);return f
+class Haube(Fam):
+    """hood: plain surface from splines, creases added as a formula so they stay straight and crisp"""
+    def __init__(k,x,l,Z,G):
+        k.Z=RB(x,l,Z,kx=3,ky=3);k.G=RB(x,l,G,kx=3,ky=3);A,B=np.meshgrid(x,l,indexing='ij');k.sgn=1;super().__init__(x,l,np.stack([A,B,Z],-1),False)
+    def raw(k,q,side=None):
+        q=np.asarray(q,float);x,l=q[:,0],q[:,1];return np.stack([x,l,k.Z(x,l,grid=False)+k.G(x,l,grid=False)*sicke(x,l)],-1)
+    def rawn(k,q,side=None):
+        q=np.asarray(q,float);x,l=q[:,0],q[:,1];w=np.where(l<kx(x),-1,1)*.02;H=lambda x,l:k.Z(x,l,grid=False)+k.G(x,l,grid=False)*sicke(x,np.abs(l))
+        zl=(H(x,l+w)-H(x,l))/w;k0=kx(x);e=l-k0;dk=-180/1450.;zx=(H(x+.5,l+.5*dk)-H(x-.5,l-.5*dk))-zl*dk          # along the crease, so both sides stay apart
+        n=np.stack([-zx,-zl,1+0*x],-1);return n/np.linalg.norm(n,axis=1,keepdims=True)
+def haubenflaeche(cache='haube.npz'):
+    x=np.linspace(2150,3800,150);l=np.linspace(0,820,110)
+    if (TMP/cache).exists():d=np.load(TMP/cache);return Haube(x,l,d['Z'],d['G'])
+    A,B=np.meshgrid(x,l,indexing='ij');R=[]
+    for off in(0,6.):
+        F.hood=lambda x,y:hood0(x,y)+off;lo,hi=0*A+600,0*A+1600.
+        for _ in range(32):m=(lo+hi)/2;s=F.lower(A,B,m)<0;lo=np.where(s,m,lo);hi=np.where(s,hi,m)
+        R.append(lo)
+    F.hood=hood;np.savez(TMP/cache,Z=R[0],G=(R[1]-R[0])/6);return Haube(x,l,R[0],(R[1]-R[0])/6)
