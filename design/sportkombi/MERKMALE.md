@@ -12,6 +12,10 @@ Status: **fest** = von Kilian vorgegeben, **Vorschlag** = noch zu bestätigen, *
 | Vorbild | BMW F11 LCI (5er Touring, ab 2013) | fest |
 | Bodykit | Alpina-ähnlich | fest |
 | Leuchten vorn und hinten | Schwerpunkt: schicke, moderne LED-Elemente, nicht altbacken wie am ETK | fest |
+| Veröffentlichung | Komplett neue Mod mit eigenem Namen und Fahrzeugordner; die ETK-Mod bleibt separat | fest |
+| Antriebsstrang | Wird zentral an einer Stelle weiterentwickelt, beide Mods nutzen ihn | fest |
+| Antriebsstrang: Aufbau | Gemeinsamer Kern, den beide Mods einbinden, statt eines reinen Forks. Aufteilung erst später | Vorschlag |
+| Name | | offen |
 | Marken | Keine Logos und Schriftzüge, keine 1:1-Kopie; eigener Name | Vorschlag |
 
 ## 1 Proportionen
@@ -30,7 +34,7 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 ## 2 Front
 | Merkmal | Stand | Status |
 |---|---|---|
-| Scheinwerfer: Umriss | Schmal und lang gezogen | Vorschlag |
+| Scheinwerfer: Umriss | Wie F11, etwas schmaler | Vorschlag |
 | Scheinwerfer: Tagfahrlicht | Runde Ringe wie beim F11 LCI | fest |
 | Scheinwerfer: Blinker | Eine Linie, wie beim F11 LCI | fest |
 | Scheinwerfer: Innenleben | Getrennte Linsen, Lichtleiter, dunkles Gehäuse, eigenes Klarglas | Vorschlag |
@@ -50,18 +54,18 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 | Felgen | Feine Vielspeichen, Alpina-typisch | fest |
 | Mischbereifung | Ja, hinten breiter als vorn | fest |
 | Felgen- und Reifenmaß | 20 Zoll, vorn 255/35, hinten 285/30 | Vorschlag |
-| Felgen: Ausführung | 20 Speichen, Silber oder dunkel? | offen |
+| Felgen: Farbe | Silber, klassisch | fest |
 
 ## 4 Heck
 | Merkmal | Stand | Status |
 |---|---|---|
 | Rückleuchten: Umriss | Flach, über die Kante in die Seite gezogen | Vorschlag |
-| Rückleuchten: Lichtgrafik | L-Form oder eigene Signatur? Durchgehendes Band über die Klappe? | offen |
-| Blinker vorn und hinten | Lauflicht ja oder nein? | offen |
+| Rückleuchten: Lichtgrafik | L-Form wie beim F11 | fest |
+| Blinker vorn und hinten | Lauflicht | Vorschlag |
 | Dachkante | Flach auslaufend mit dezenter Spoilerlippe | Vorschlag |
 | Diffusor | Deutlich ausgeprägt, ähnlich aktuellem M5 oder M3 Touring | fest |
 | Diffusor: Ausführung | Schwarz glänzend, senkrechte Finnen, seitlich hochgezogen | Vorschlag |
-| Endrohre | Vier, paarweise links und rechts, im Diffusor; rund (M) oder oval (Alpina)? | offen |
+| Endrohre | Doppelflutig und oval nach Vorbild des 550d, links und rechts, also vier Rohre | fest |
 | Heckscheibe | Einzeln zu öffnen wie beim Vorbild? | offen |
 
 ## 5 Farbe und Innenraum
@@ -71,5 +75,6 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 | Innenraum | Eigener Durchgang nach der Außenform | Vorschlag |
 
 ## Werkzeuge in diesem Ordner
+`leuchten.py` und `leuchten_render.py` bauen und zeigen Scheinwerfer und Rückleuchte (Entwurf 1).
 `kombi.py` (Karosserie-Generator), `entwuerfe.py` (drei Probeformen, verworfen) und `render.py`
 (Vorschaubilder) sind Hilfsmittel und keine Designvorgabe.
