@@ -47,17 +47,23 @@
 --   + EV creep floor (creepFloor), armed by the VCU via etk854hybrid_creep*
 --   + fill = fillGain * (etk854hybrid_iceExpNm - measured K0 / ICE torque), so
 --     K0 crank / engage torque and turbo lag never reach the shaft
--- updateTorque integrates the shaft AV: K0 + motor - converter load - friction.
+--   - inertia absorber: during a power-off upshift the motor takes the rotating
+--     inertia torque of ICE + rotor (inertiaAbsorb), armed by the VCU
+--   - shaft friction (counted once, here; device.motorTorque is net of it)
+-- updateTorque integrates the shaft AV: K0 + motorTorque - converter load.
 -- Writes per frame: etk854hybrid_creepNm / _creepSetRpm / _creepAuth / _pumpRpm /
---   _tcPumpNm / _motorSoundVol / _motorSoundActive.
+--   _tcPumpNm / _inertiaNm / _motorSoundVol / _motorSoundActive.
 -- Device fields read by the VCU: motorTorque, etkFillNm, etkShaftNm,
---   etkShaftRateMax, etkCreepNm. Torque > 0 drives in engine direction.
+--   etkShaftRateMax, etkCreepNm, etkInertiaFault. Torque > 0 drives in engine direction.
 
 local M = {}
 
 M.outputPorts = {[1] = true}
--- inline device: must pass both neighbour validators (combustionEngine wants a
--- clutchlike child, torqueConverter an engine parent), else the ICE init crashes
+-- inline device between clutchK0 (parent) and the torqueConverter (child):
+-- torqueConverter.validate needs an "engine" parent and derives its torque
+-- capacity from this device's torqueData / maxRPM / inertia; the gearbox takes
+-- its torque / rpm normalisation from it the same way. "clutchlike" dates from
+-- the chain without K0 (ICE as the direct parent); no neighbour checks it now.
 M.deviceCategories = {shaft = true, electricMotor = true, engine = true, clutchlike = true}
 M.requiredExternalInertiaOutputs = {1}
 
@@ -71,6 +77,9 @@ local sign = sign
 local rpmToAV = 0.104719755
 local avToRPM = 9.549296596425384
 local torqueToPower = 0.0001404345295653085
+
+-- shared fault guard for the inertia absorber (without it the absorber stays off)
+local okUtil, util = pcall(require, "controller/etk854hybrid/etk854hybrid_util")
 
 -- ===========================================================
 -- TorqueData (for in-game torque-curve UI)
@@ -299,6 +308,76 @@ local function creepFloor(device, dt, engineAV, baseNm, throttleFactor, ev)
 end
 
 -- ===========================================================
+-- Inertia absorber (power-off upshift)
+-- ===========================================================
+-- During an upshift the gearbox ramps its ratio per frame (stock
+-- automaticGearbox.updateGFX, rate gearRatioChangeRate) and its input speed is
+-- output speed x ratio. With the lock-up holding, the pump follows, so ICE and
+-- rotor are slowed at alpha = outputAV x ratio rate (none rolling backwards) and
+-- hand J x alpha to the car: a push of several 100 Nm at the wheels with the pedal
+-- released. The motor takes this torque as generator instead. Feed-forward, no loop.
+--   etk854hybrid_inertiaGain   0..1, armed by the VCU (0 = inert)
+--   etk854hybrid_inertiaMaxNm  generator torque budget [Nm]; what the motor already
+--                              regenerates counts against it
+-- ICE inertia only while K0 carries the ICE (etk854hybrid_fillLocked) and faded with
+-- the K0 ratio, else a releasing K0 would leave the motor over-braking; in the slip
+-- states the fill already cancels the K0 torque. 5 ms fade-in; it ends as a step
+-- with the ratio ramp, because the inertia torque does so too.
+local IN_FADE_S = 0.005
+local IN_LOCK_LO, IN_LOCK_SPAN = 0.2, 0.3   -- lock-up ratio: 0 below, full from 0.5
+local IN_K0_LO, IN_K0_SPAN = 0.5, 0.4       -- K0 ratio: 0 below, full from 0.9
+
+-- result in device.etkInReqNm (>= 0, generator torque on top of baseNm)
+local function inertiaAbsorb(device, dt, baseNm, throttleFactor)
+  device.etkInReqNm = 0
+  local gb = device.etkInGb
+  if gb == nil then
+    local tc = device.children and device.children[1]
+    gb = (tc and tc.children and tc.children[1]) or false
+    device.etkInGb = gb
+  end
+  if not gb or not gb.isShiftingUp or (gb.gearIndex or 0) <= 0
+     or device.isBroken or device.mode == "disconnected" then
+    device.etkInFade = 0
+    return
+  end
+  local ev = electrics.values
+  local rate = (gb.gearRatioChangeRate or 0) * (gb.damageGearRatioChangeRateCoef or 1)
+    * (gb.wearGearRatioChangeRateCoef or 1)
+  local alpha = max(0, gb.outputAV1 or 0) * rate                 -- [rad/s^2]
+  local inertia = device.inertia
+  if (ev.etk854hybrid_fillLocked or 0) >= 0.5 then
+    local ice = device.parent and device.parent.parent           -- its inertia holds the K0's share
+    inertia = inertia + ((ice and ice.inertia) or 0)
+      * clamp(((ev.etk854hybrid_k0ClutchRatio or 0) - IN_K0_LO) / IN_K0_SPAN, 0, 1)
+  end
+  local lockW = clamp(((ev.lockupClutchRatio or 0) - IN_LOCK_LO) / IN_LOCK_SPAN, 0, 1)
+  local fade = min(1, (device.etkInFade or 0) + dt / IN_FADE_S)
+  device.etkInFade = fade
+  local budget = min(ev.etk854hybrid_inertiaMaxNm or 0, device.instantMaxRegenTorque)
+    - max(0, -baseNm * device.motorDirection)
+  local nm = min((ev.etk854hybrid_inertiaGain or 0) * inertia * alpha, budget)
+    * lockW * fade * throttleFactor
+  if nm > 0 then device.etkInReqNm = nm end                      -- also drops a NaN
+end
+
+-- fault latch: the absorber is off until a vehicle reset, the VCU reads
+-- etkInertiaFault and publishes no budget (the 8HP then sizes its shifts without it)
+local function buildInertiaGuard(device)
+  device.etkInGb, device.etkInFade, device.etkInReqNm, device.etkInertiaNm = nil, 0, 0, 0
+  device.etkInertiaFault = false
+  device.etkInAbsorb = nil
+  if okUtil and type(util) == "table" and util.faultGuard then
+    device.etkInAbsorb = util.faultGuard("etk854hybrid.motor", function()
+      device.etkInReqNm, device.etkInertiaFault = 0, true
+    end).wrap("inertiaAbsorb", inertiaAbsorb)
+  else
+    device.etkInertiaFault = true
+    log("W", "etk854hybrid.motor", "shared util module not found - inertia absorber off")
+  end
+end
+
+-- ===========================================================
 -- Motor torque computation
 -- ===========================================================
 local function motorTorque(device, dt)
@@ -393,6 +472,17 @@ local function motorTorque(device, dt)
   end
   device.etkFillNm = fillNm
 
+  -- Inertia absorber, on top of regen and fill inside the same regen envelope
+  if (ev.etk854hybrid_inertiaGain or 0) > 0 and device.etkInAbsorb then
+    device.etkInReqNm = 0
+    device.etkInAbsorb(device, dt, actualTorque, throttleFactor)
+    device.etkInertiaNm = device.etkInReqNm
+    actualTorque = actualTorque - device.etkInReqNm * motorDirection
+  else
+    device.etkInertiaNm = 0
+    device.etkInFade = 0
+  end
+
   -- [HOLD_DBG] regen diagnostic, max 1 line/s (jbeam "debugMotor": true)
   if device.debugMotor then
     if device._dbgRegenLastT == nil then device._dbgRegenLastT = 0 end
@@ -422,12 +512,14 @@ local function motorTorque(device, dt)
   device.grossWorkPerUpdate = device.grossWorkPerUpdate + grossWork
   device.spentEnergy = device.spentEnergy
     + grossWork / device.electricalEfficiencyTable[floor(abs(device.engineLoad) * 100) * 0.01]
-  device.frictionLossPerUpdate = device.frictionLossPerUpdate
-    + dt * engineAV * (friction + dynamicFriction * engineAV)
-
-  local avSign = sign(engineAV)
-  local frictionTorque = abs(friction * avSign + dynamicFriction * engineAV)
-  frictionTorque = min(frictionTorque, abs(engineAV) * device.inertia * 2000) * avSign
+  -- Shaft friction: the ONE friction term of this device (wear / damage aware,
+  -- linear through zero below 1 rad/s). It is part of device.motorTorque, so
+  -- updateTorque integrates K0 + motorTorque - converter load; the torque-curve
+  -- UI (getTorqueData), the load reference above and the creep seed (creepFloor)
+  -- count it once as well.
+  local frictionTorque = (friction * clamp(engineAV, -1, 1) + dynamicFriction * engineAV)
+    * device.wearFrictionCoef * device.damageFrictionCoef
+  device.frictionLossPerUpdate = device.frictionLossPerUpdate + dt * engineAV * frictionTorque
 
   local outT = actualTorque - frictionTorque
   device.motorTorque = outT
@@ -454,10 +546,8 @@ local function updateTorque(device, dt)
   local child = device.children and device.children[1]
   local downstreamLoad = (child and child.torqueDiff) or 0
 
-  local frictionLoad = (device.friction * clamp(engineAV, -1, 1) + device.dynamicFriction * engineAV)
-    * device.wearFrictionCoef * device.damageFrictionCoef
-
-  local netT = k0Torque + motorT - downstreamLoad - frictionLoad
+  -- motorT is net of the shaft friction (motorTorque): no second friction term here
+  local netT = k0Torque + motorT - downstreamLoad
 
   -- ICE start stats: shaft input torque (30 ms LPF) and its peak rate
   local shIn = k0Torque + motorT
@@ -471,10 +561,11 @@ local function updateTorque(device, dt)
   device.outputAV1 = max(-device.maxAV, min(device.maxAV, newAV))
 
   -- informational only: the converter computes its own input torque
-  device[device.outputTorqueName] = k0Torque + motorT - frictionLoad
+  device[device.outputTorqueName] = k0Torque + motorT
 
-  -- back-torque seen by the K0
-  device.torqueDiff = downstreamLoad + frictionLoad - motorT
+  -- informational too (powertrain debug view): the K0 computes its torque from
+  -- the AV difference and the ICE sums torqueDiff only over the K0
+  device.torqueDiff = downstreamLoad - motorT
 end
 
 -- disconnected (broken or mode): the motor turns its own virtual mass
@@ -507,13 +598,6 @@ end
 local function updateGFX(device, dt)
   device.motorDirection = computeMotorDirection(device)
 
-  -- torqueDiff must never be nil (a parent reading nil crashes)
-  if device.mode == "disconnected" then
-    device.torqueDiff = 0
-  else
-    device.torqueDiff = device[device.outputTorqueName] or 0
-  end
-
   device:updateEnergyUsage()
 
   device.outputRPM = device.outputAV1 * avToRPM
@@ -529,6 +613,7 @@ local function updateGFX(device, dt)
   ev.etk854hybrid_pumpRpm = device.outputRPM
   local tc = device.children and device.children[1]
   ev.etk854hybrid_tcPumpNm = (tc and tc.torqueDiff) or 0
+  ev.etk854hybrid_inertiaNm = device.etkInertiaNm or 0   -- absorbed inertia torque [Nm, >= 0]
 
   device.grossWorkPerUpdate = 0
   device.frictionLossPerUpdate = 0
@@ -820,6 +905,7 @@ local function reset(device, jbeamData)
   device.etkShaftRateMax = 0
   device.etkLockW = nil
   device.etkIceMeasLpf = nil
+  buildInertiaGuard(device)
 
   -- EV creep floor state (parameters stay as built by new())
   device.creepAuth, device.creepSet, device.creepI, device.creepLimHold = 0, 0, 0, 0
@@ -891,9 +977,7 @@ local function new(jbeamData)
     motorDirection = 1,
     maxTorqueLimit = math.huge,
     isPropulsed = true,
-    torqueDiff = 0,  -- read by the parent, never nil
-    -- summed into the ICE inertia by combustionEngine.validate
-    additionalEngineInertia = jbeamData.additionalEngineInertia or jbeamData.inertia or 0.12,
+    torqueDiff = 0,  -- powertrain debug view only (written per tick), never nil
 
     -- Input configuration
     directionMode = directionMode,
@@ -1131,6 +1215,7 @@ local function new(jbeamData)
     device.electricalEfficiencyTable[k * 0.01] = v
   end
 
+  buildInertiaGuard(device)
   selectUpdates(device)
   return device
 end

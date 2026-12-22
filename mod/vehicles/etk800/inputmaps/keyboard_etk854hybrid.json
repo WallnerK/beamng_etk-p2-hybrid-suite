@@ -4,8 +4,9 @@
   // ==========================================================================
   // Scheme: Alt + mnemonic, nothing on F-keys. Alt+M = legacy preset cycle;
   //   Alt+H/J/Comma/Period/Backspace/V = centre display controller (panel,
-  //   press, rotate left/right, back, view); Alt+C = cluster view.
-  // Free in the 0.39.4 keyboard maps except alt w (World Editor only, never
+  //   press, rotate left/right, back, view); Alt+C = cluster view;
+  //   Alt+I = hill descent control ON/OFF (Incline; D, S and N are taken).
+  // Free in the 0.41 keyboard maps except alt w (World Editor only, never
   //   active while driving); alt r is distinct from reset_physics on r.
   // Avoided (driving map): f5, f7, f8, alt a, alt up / down,
   //   alt l (couplersUnlock would drop a hitched trailer).
@@ -27,6 +28,7 @@
     { "control": "alt m", "action": "etk854hybrid_cycleMode" },
     { "control": "alt t", "action": "etk854hybrid_toggleTrailerMode" },
     { "control": "alt w", "action": "etk854hybrid_toggleAwdMode" },
+    { "control": "alt i", "action": "etk854hybrid_toggleHdc" },
     { "control": "alt h", "action": "etk854hybrid_cdMenu" },
     { "control": "alt comma", "action": "etk854hybrid_cdPrev" },
     { "control": "alt period", "action": "etk854hybrid_cdNext" },

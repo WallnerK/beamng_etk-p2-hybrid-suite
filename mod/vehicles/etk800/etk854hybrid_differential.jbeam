@@ -60,7 +60,9 @@
             "OPEN":  {"preload": 0,   "power": 0.0,  "coast": 0.0,  "edl": true,  "hold": false},
             "SPORT": {"preload": 60,  "power": "$etk854_lsd_sport_power", "coast": "$etk854_lsd_sport_coast", "edl": true, "hold": false},
             "TRACK": {"preload": 100, "power": 0.40, "coast": 0.20, "edl": false, "hold": false},
-            "DRIFT": {"preload": "$etk854_lsd_drift_preload", "power": "$etk854_lsd_drift_power", "coast": "$etk854_lsd_drift_coast", "edl": false, "hold": true}
+            "DRIFT": {"preload": "$etk854_lsd_drift_preload", "power": "$etk854_lsd_drift_power", "coast": "$etk854_lsd_drift_coast", "edl": false, "hold": true},
+            // only with the offroad level ON / RAISING (etk854hybrid_offroad, nil elsewhere)
+            "OFFROAD": {"preload": 120, "power": 0.40, "coast": 0.30, "edl": true, "hold": true}
         },
         // slews of the capacity (closing, and opening on a mode change)
         "rampPowerPerS": 1.0,
@@ -83,6 +85,26 @@
         "holdBrakeMax": 0.3,
         "holdYcLockoutS": 0.5,
         "driftHandbrakeFreeze": true,
+        // OFFROAD fixed lock only below 80 km/h, back to the normal preset above 90 km/h
+        "offroadLockOnKmh": 80,
+        "offroadLockOffKmh": 90,
+        // OFFROAD hold (any drivetrain, below 60 km/h): per rear wheel, signed speed minus its
+        // yaw kinematic speed (track offroadTrackR), s = faster wheel's slip less a dragged
+        // other wheel, / max(|v|, 4 m/s); latched while throttle >= 0.1, released 1 s after
+        // lift-off, or after 1 s without slip at |steering| > 0.35, or 4 s without slip above 30 km/h
+        "offroadHold": true,
+        "offroadHoldSlipLo": 0.10,
+        "offroadHoldSlipHi": 0.25,
+        "offroadHoldAttackPerS": 8.0,
+        "offroadHoldReleasePerS": 1.0,
+        "offroadHoldTimeS": 1.0,
+        "offroadHoldMaxKmh": 60,
+        "offroadHoldThrottle": 0.1,
+        "offroadTrackR": 1.58,
+        "offroadReleaseSteer": 0.35,
+        "offroadReleaseSteerS": 1.0,
+        "offroadReleaseCruiseKmh": 30,
+        "offroadReleaseCruiseS": 4.0,
         "trailerCapPreset": "SPORT"
     },
 

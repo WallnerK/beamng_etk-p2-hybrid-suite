@@ -21,6 +21,9 @@
 -- iceLoad 0..1 (engine.engineLoad), iceCombKW kW (actual crank power net of
 -- friction, not the VCU command: combustionTorque * outputAV1, low-pass
 -- powerTau), turboHot / coolantHot 0/1 (damageTracker).
+--
+-- Software fault (a Lua error in an engine-called hook, see faultSafeState): aux
+-- coolers off (the car cools like the standard package), live telemetry 0.
 
 local M = {}
 
@@ -175,10 +178,31 @@ local function getState()
   }
 end
 
+-- Fault containment of the engine-called hooks (etk854hybrid_util.faultGuard).
+-- Safe state = aux coolers off: no more heat is taken from the coolant, the car
+-- cools like the standard package (fan controller and base model untouched).
+-- The live telemetry reads 0 (auxCoolerKW, egtC, turboTempC, burnEff, iceLoad,
+-- iceCombKW, turboHot, coolantHot); turboLimitC keeps its static value. A
+-- vehicle reset re-arms the controller.
+local function faultSafeState()
+  S.auxW, S.combKW = 0, 0
+  local ev = electrics.values
+  ev.etk854hybrid_auxCoolerKW = 0
+  ev.etk854hybrid_egtC = 0
+  ev.etk854hybrid_turboTempC = 0
+  ev.etk854hybrid_burnEff = 0
+  ev.etk854hybrid_iceLoad = 0
+  ev.etk854hybrid_iceCombKW = 0
+  ev.etk854hybrid_turboHot = 0
+  ev.etk854hybrid_coolantHot = 0
+end
+
+local FG = require("controller/etk854hybrid/etk854hybrid_util").faultGuard("etk854hybrid_perfCooling", faultSafeState)
+
 M.init = init
-M.initSecondStage = initSecondStage
-M.reset = reset
-M.updateGFX = updateGFX
+M.initSecondStage = FG.wrap("initSecondStage", initSecondStage)
+M.reset = FG.wrapReset("reset", reset)
+M.updateGFX = FG.wrap("updateGFX", updateGFX)
 M.getState = getState
 
 return M

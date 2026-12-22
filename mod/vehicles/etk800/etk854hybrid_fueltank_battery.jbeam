@@ -6,6 +6,11 @@
         "value":4500
     },
     "slotType" : "etk800_fueltank",
+    "slots": [
+        ["type", "default", "description"],
+        // charge port flap on the left front wing + charging session controller
+        ["etk854hybrid_chargeport", "etk854hybrid_chargeport_fender_L", "Charge Port"]
+    ],
     "flexbodies": [
          ["mesh", "[group]:", "nonFlexMaterials"],
          ["etk800_fueltank", ["etk800_body"]]
@@ -43,9 +48,9 @@
          {"engineGroup":["fuel"]},
          {"nodeMaterial":"|NM_PLASTIC"},
          {"chemEnergy":50,"burnRate":1.2,"flashPoint":220,"vaporPoint":97,"specHeat":0.03,"selfIgnitionCoef":0.03,"smokePoint":220,"containerBeam":"fuelTank"},
-         ["ft1", 0, 1, 0.27],
-         ["ft1l", 0.3, 1, 0.27],
-         ["ft1r", -0.3, 1, 0.27],
+         ["ft1", 0, 1, 0.29, {"collision":false}],
+         ["ft1l", 0.3, 1, 0.27, {"collision":false}],
+         ["ft1r", -0.3, 1, 0.27, {"collision":false}],
          {"selfIgnitionCoef":false,"selfCollision":false},
          ["ft2", 0, 0.8, 0.27],
          ["ft2l", 0.3, 0.8, 0.27],
@@ -75,7 +80,7 @@
           ["id1:", "id2:"],
           {"beamPrecompression":1, "beamType":"|NORMAL", "beamLongBound":1, "beamShortBound":1},
           {"beamSpring":200550,"beamDamp":50},
-          {"beamDeform":"FLT_MAX","beamStrength":"FLT_MAX"},
+          {"beamDeform":"FLT_MAX","beamStrength":30000},
           {"disableMeshBreaking":true,"disableTriangleBreaking":true},
           {"deformLimitExpansion":""},
           {"breakGroupType":1},

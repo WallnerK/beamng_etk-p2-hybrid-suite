@@ -18,10 +18,15 @@
 --   creepCut (launchControl also sets it in the hold),
 --   creepState 0 OFF | 1 ICE | 2 HOLD | 3 SPINUP | 4 CREEP | 5 READY (not binding),
 --   creepReason ok | disabled | failsafe | ignition | PN | arcade | onePedal |
---   launch | lockout | ice | sail | abs | gear | speed | init
+--   launch | lockout | ice | sail | abs | gear | hdc | speed | init
+--   (hdc: hill descent control controlling, ctx.hdc.own of the last frame: the floor
+--   fades out like at the speed fade, creepAvail unchanged)
 -- ctx: creepIdleRpm (recuperation fade, same frame), creepAvail (every gate but
 --   "ice" and the speed fade passes; policyWantsIce reads it next frame so the ICE
 --   is not kept running while the car merely creeps)
+-- M.getState(): also grade (sin of the slope along the travel direction = direction z x
+--   gear sign, + = uphill, 0 in P / N) and body [km/h] of this frame - the one grade
+--   signal, read by etk854hybrid_hillDescent
 -- Device PI / ramps / fades: integratedMotor in etk854hybrid_powertrain.jbeam.
 local M = { name = "creep", isReal = true }
 
@@ -60,7 +65,7 @@ local CR_DEF = {}
 for k, v in pairs(CR) do CR_DEF[k] = v end
 
 local st = { hold = false, holdT = 0, tgt = 0, wasArmed = false, motor = nil,
-             reason = "init", code = 0, avail = false }
+             reason = "init", code = 0, avail = false, grade = 0, body = 0 }
 
 -- an undefined jbeam $variable arrives as the literal "$name" -> default
 local U = require("controller/etk854hybrid/etk854hybrid_util")
@@ -81,6 +86,7 @@ end
 function M.reset(ctx)
   st.hold, st.holdT, st.tgt, st.wasArmed = false, 0, 0, false
   st.reason, st.code, st.avail = "init", 0, false
+  st.grade, st.body = 0, 0
   if ctx then ctx.creepIdleRpm, ctx.creepAvail = 0, false end
   publish(electrics.values, 0, 0, 0, 0, "init", false, 0, false)
 end
@@ -122,6 +128,7 @@ function M.updateGFX(ctx, dt)
     body = (vx * dx + vy * dy + vz * dz) * 3.6
     gradeTravel = dz * gs
   end
+  st.grade, st.body = gradeTravel, body
 
   -- arming: the first failing gate names the reason
   local reason = "ok"
@@ -156,6 +163,9 @@ function M.updateGFX(ctx, dt)
   st.avail = (reason == "ok" or reason == "ice") and tail == nil
   ctx.creepAvail = st.avail
   local vGate = clamp01((CR.V_ZERO_KMH - kmh) / (CR.V_ZERO_KMH - CR.V_FULL_KMH))
+  -- hill descent control controlling (last frame): no creep torque against its brakes
+  local hd = ctx.hdc
+  if reason == "ok" and hd and hd.own then reason = "hdc" end
   if reason == "ok" and vGate <= 0 then reason = "speed" end
   local armed = reason == "ok"
 

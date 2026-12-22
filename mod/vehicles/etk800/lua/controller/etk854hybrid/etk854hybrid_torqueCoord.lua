@@ -8,7 +8,9 @@
 --     -> T_req   system cap, trailer stability, guard, reverse limit, launch,
 --                N/P, sail, regen hold
 --     -> T       jerk-limited total (the only shaper; the motor device only
---                interpolates)
+--                interpolates). Released pedal = tip-out: own fall rate and
+--                jerk (rdnOff / jerkOff); a request below the total ends a
+--                rise at once.
 --     -> iceL    planned ICE share per DE mode, rate-limited
 --     -> iceExp  = shareGate * iceL (0 while the ICE is not coupled)
 --     -> motorBase = T - iceExp -> etk854hybrid_evThrottle
@@ -39,20 +41,26 @@ local RPM_TO_AV = 0.104719755
 local P = {
   -- Limiter rows [Nm/s, jerk Nm/s^2], S = sportIndex: rise rup0*(1+sportGain*S),
   -- fall rdn, jerk jerk0*(1+jerkGain*S), lash = rise below LASH_NM; iceRise0 /
-  -- iceRiseGain / iceFall = ICE share rates. Unknown modes use COMFORT.
+  -- iceRiseGain / iceFall = ICE share rates. rdnOff / jerkOff = fall with the
+  -- pedal released (tip-out, no S term); a row without them has no tip-out
+  -- path. Unknown modes use COMFORT.
   ROWS = {
     COMFORT = { rup0 = 1100, sportGain = 1.2, rdn = 1800, jerk0 = 10000, jerkGain = 1.2,
-                lash = 300, iceRise0 = 400, iceRiseGain = 1.5, iceFall = 1200 },
+                lash = 300, iceRise0 = 400, iceRiseGain = 1.5, iceFall = 1200,
+                rdnOff = 6000, jerkOff = 120000 },
     ECO_PRO = { rup0 = 750, sportGain = 0.8, rdn = 1500, jerk0 = 6000, jerkGain = 0.8,
-                lash = 250, iceRise0 = 300, iceRiseGain = 0.0, iceFall = 1200 },
+                lash = 250, iceRise0 = 300, iceRiseGain = 0.0, iceFall = 1200,
+                rdnOff = 5000, jerkOff = 100000 },
     SPORT   = { rup0 = 3500, sportGain = 0.0, rdn = 4000, jerk0 = 40000, jerkGain = 0.0,
-                lash = 800, iceRise0 = 3000, iceRiseGain = 0.0, iceFall = 1200 },
+                lash = 800, iceRise0 = 3000, iceRiseGain = 0.0, iceFall = 1200,
+                rdnOff = 8000, jerkOff = 200000 },
     -- launch: effectively a step, the jerk term only removes the frame step
     LAUNCH  = { rup0 = 8000, sportGain = 0.0, rdn = 8000, jerk0 = 1e6, jerkGain = 0.0,
                 lash = 8000, iceRise0 = 8000, iceRiseGain = 0.0, iceFall = 1200 },
   },
   KICK_PEDAL      = 0.90,   -- kickdown pedal if the DE has no urgent pedal
   KICK_RUP        = 2500,   -- [Nm/s] minimum rise during kickdown
+  TIP_PEDAL       = 0.02,   -- demand pedal at or below = released (as the VCU's RGN.THR_FULL)
   GUARD_SNAP_MAX_S = 0.5,   -- [s] shorter guard: take over its uncapped shadow
   FIRE_THR_S = 0.3,         -- [s] launch FIRE: ICE full throttle after the seed
   LASH_NM         = 25,     -- driveline lash zone
@@ -94,6 +102,7 @@ local st = {
   gOn = false, gT = 0,      -- guard active / duration [s]
   gFreeT = 0, gFreeRate = 0,  -- uncapped shadow total
   kickT = 0, kickOn = false,
+  tipOn = false, tipPrev = false,  -- tip-out (released pedal) this / last frame
   fireThrT = 0,             -- launch FIRE: full-throttle hold left [s]
   tsaHold = nil,            -- HOLD cap of the running TSA episode [Nm] (tsaCapStep)
   tsaPrev = 0,              -- TSA torque mode of the last frame (ZERO entry from HOLD)
@@ -265,16 +274,27 @@ local function demandTorque(ctx, noGuard)
   return req, false
 end
 
--- Kickdown gesture for KICK_RUP, once per frame (limitStep may run twice).
--- With a DE urgent pedal it must be held for urgentDwellS (same gesture as
--- the urgent start and the shift logic's kickdown, so a gamepad stab gets no
--- kickdown rise); else KICK_PEDAL, no dwell. pedalIn = raw driver pedal.
-local function updateKick(ctx, dt)
+-- Pedal gestures, once per frame (limitStep may run twice).
+-- Kickdown for KICK_RUP: with a DE urgent pedal it must be held for
+-- urgentDwellS (same gesture as the urgent start and the shift logic's
+-- kickdown, so a gamepad stab gets no kickdown rise); else KICK_PEDAL, no
+-- dwell. pedalIn = demand pedal before the pedal map.
+-- Tip-out (st.tipOn): pedalIn released on a row with rdnOff. pedalIn is the
+-- throttle after the stock override, so with cruise control it is the cruise
+-- output, not the driver's foot: while a throttle override or the cruise
+-- control is active, and during a TSA torque episode, the normal fall stays.
+-- An unknown pedal (nil) is not a released one.
+local function updateKick(ctx, dt, row)
   local kp, dwell = P.KICK_PEDAL, 0
   local dc, ec = ctx.deModeCfg, ctx.edriveCfg
   if dc and dc.urgentPedal and ec and ec.deTuned then kp, dwell = dc.urgentPedal, dc.urgentDwellS or 0 end
   if (ctx.pedalIn or 0) >= kp then st.kickT = st.kickT + dt else st.kickT = 0 end
   st.kickOn = st.kickT > 0 and st.kickT >= dwell
+  local ev = electrics.values
+  st.tipPrev = st.tipOn
+  st.tipOn = row.rdnOff ~= nil and (ctx.pedalIn or 1) <= P.TIP_PEDAL
+             and (ctx.tsaTorqueMode or 0) == 0
+             and ev.throttleOverride == nil and not U.flag(ev.cruiseControlActive)
 end
 
 -- One limiter step from (T, rate) towards req; returns the new T, rate.
@@ -286,14 +306,25 @@ local function limitStep(T, rate, dt, req, hardReset, row, S)
   local err = req - T
   local aerr = abs(err)
   if aerr < P.SNAP_NM and abs(rate) < 1 then return req, 0 end
+  -- request below the total: the rise ends at once. The stored rate would
+  -- carry the total on upwards after a lift (LAUNCH: its jerk is a frame step).
+  if err < 0 and rate > 0 and row ~= P.ROWS.LAUNCH then rate = 0 end
   local R = (err > 0) and rup or row.rdn
+  local tip = st.tipOn and err < 0     -- released pedal: tip-out fall
+  if tip then R, jk = row.rdnOff, row.jerkOff or jk end
   if err > 0 and T < P.LASH_NM then R = min(R, row.lash) end
   -- jerk-bounded approach: rate <= sqrt(2*J*|err|), still brakeable to zero
   local rDes = min(R, sqrt(2 * jk * aerr), aerr / max(dt, 1e-4))
   if err < 0 then rDes = -rDes end
+  -- a tip-out fall rate cannot be braked at the row's jerk: with the pedal
+  -- back (or a request at / above the total) go on from the rate the row
+  -- itself would run; landing on the request ends it
+  local carry = rate < 0 and not tip and (st.tipOn or st.tipPrev)
+  if carry then rate = max(rate, min(rDes, 0)) end
   rate = rate + clamp(rDes - rate, -jk * dt, jk * dt)
   local Tn = T + rate * dt
-  if (req - Tn) * err < 0 then       -- crossed the target: snap, no overshoot
+  -- crossed the target: snap, no overshoot
+  if (req - Tn) * err < 0 or (carry and Tn == req) then
     Tn, rate = req, 0
   end
   return Tn, rate
@@ -488,7 +519,7 @@ function M.updateGFX(ctx, dt)
   end
   local S = ctx.sportIndex or 0
   local row = limiterRow(ctx)
-  updateKick(ctx, dt)
+  updateKick(ctx, dt, row)
 
   tsaCapStep(ctx, dt)
   local req, hardReset = demandTorque(ctx)
@@ -522,7 +553,9 @@ function M.updateGFX(ctx, dt)
   else
     local motorSat = (Tb - st.iceL) >= motorCapEff - P.SAT_MARGIN_NM
     local up = motorSat and P.ICE_UP_SAT or (row.iceRise0 * (1 + row.iceRiseGain * S))
-    st.iceL = rampTo(st.iceL, split, up, max(row.iceFall, row.rdn), dt)
+    -- tip-out: the share falls with the total (else it stays above it and is
+    -- cut in one step at overrun)
+    st.iceL = rampTo(st.iceL, split, up, max(row.iceFall, st.tipOn and row.rdnOff or row.rdn), dt)
   end
 
   local relTorque = (state == "RELEASE" and ctx.iceRelPhase == "TORQUE")
@@ -594,6 +627,7 @@ local function resetState()
   st.drag = 0
   st.gOn, st.gT, st.gFreeT, st.gFreeRate = false, 0, 0, 0
   st.kickT, st.kickOn = 0, false
+  st.tipOn, st.tipPrev = false, false
   st.tsaHold, st.tsaPrev = nil, 0
 end
 

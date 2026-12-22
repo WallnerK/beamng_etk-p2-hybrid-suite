@@ -3,7 +3,7 @@
 // ETK 854 ActiveHybrid - independent rear suspension with active rear-axle
 // steering. Optional part for the existing slot "etk800_suspension_R".
 //
-// Base: stock etk800_suspension_R.jbeam (game 0.39.4, md5 62d35357ddf640df7bbcc17b0604d6a5).
+// Base: stock etk800_suspension_R.jbeam (game 0.41.0, md5 493f2352bb9aebbe1da5ac268c7dd933).
 // Differences to it:
 //   1. The two toe links (rx3r-rh2r, rx3l-rh2l) are hydros on one command channel.
 //   2. Tuning variables $etk854_ras_* (Chassis / Rear-Axle Steering).
@@ -110,26 +110,26 @@
          {"nodeWeight":6.5},
          {"group":"etk800_lowerarm_R"},
          {"selfCollision":true},
-         ["rh1r",-0.6281, 1.4498, 0.2356, {"group":["etk800_hub_R","etk800_lowerarm_R","etk800_tierod_R","etk800_swaybar_R","etk800_spring_R"]}],
-         ["rh1l", 0.6281, 1.4498, 0.2356, {"group":["etk800_hub_R","etk800_lowerarm_R","etk800_tierod_R","etk800_swaybar_R","etk800_spring_R"]}],
+         ["rh1r",-0.6281, 1.4498, 0.2356, {"vkTag":"hub_RR", "group":["etk800_hub_R","etk800_lowerarm_R","etk800_tierod_R","etk800_swaybar_R","etk800_spring_R"]}],
+         ["rh1l", 0.6281, 1.4498, 0.2356, {"vkTag":"hub_RL", "group":["etk800_hub_R","etk800_lowerarm_R","etk800_tierod_R","etk800_swaybar_R","etk800_spring_R"]}],
          {"nodeWeight":5.25},
          {"group":"etk800_tierod_R"},
-         ["rh2r",-0.6507, 1.5495, 0.3006, {"group":["etk800_hub_R","etk800_tierod_R","etk800_swaybar_R"]}],
-         ["rh2l", 0.6507, 1.5495, 0.3006, {"group":["etk800_hub_R","etk800_tierod_R","etk800_swaybar_R"]}],
+         ["rh2r",-0.6507, 1.5495, 0.3006, {"vkTag":"hub_RR", "group":["etk800_hub_R","etk800_tierod_R","etk800_swaybar_R"]}],
+         ["rh2l", 0.6507, 1.5495, 0.3006, {"vkTag":"hub_RL", "group":["etk800_hub_R","etk800_tierod_R","etk800_swaybar_R"]}],
          {"group":"etk800_lowerarm_R"},
-         ["rh3r",-0.6516, 1.3536, 0.1974, {"group":["etk800_hub_R","etk800_lowerarm_R"]}],
-         ["rh3l", 0.6516, 1.3536, 0.1974, {"group":["etk800_hub_R","etk800_lowerarm_R"]}],
+         ["rh3r",-0.6516, 1.3536, 0.1974, {"vkTag":"hub_RR", "group":["etk800_hub_R","etk800_lowerarm_R"]}],
+         ["rh3l", 0.6516, 1.3536, 0.1974, {"vkTag":"hub_RL", "group":["etk800_hub_R","etk800_lowerarm_R"]}],
          {"selfCollision":false},
          {"group":"etk800_upperarm_R"},
-         ["rh4r",-0.6552, 1.404,  0.4659, {"group":["etk800_hub_R","etk800_upperarm_R","etk800_swaybar_R"]}],
-         ["rh4l", 0.6552, 1.404,  0.4659, {"group":["etk800_hub_R","etk800_upperarm_R","etk800_swaybar_R"]}],
+         ["rh4r",-0.6552, 1.404,  0.4659, {"vkTag":"hub_RR", "group":["etk800_hub_R","etk800_upperarm_R","etk800_swaybar_R"]}],
+         ["rh4l", 0.6552, 1.404,  0.4659, {"vkTag":"hub_RL", "group":["etk800_hub_R","etk800_upperarm_R","etk800_swaybar_R"]}],
          {"group":"etk800_upperarm_R"},
-         ["rh6r",-0.63,   1.3515, 0.4113, {"group":["etk800_hub_R","etk800_upperarm_R"]}],
-         ["rh6l", 0.63,   1.3515, 0.4113, {"group":["etk800_hub_R","etk800_upperarm_R"]}],
+         ["rh6r",-0.63,   1.3515, 0.4113, {"vkTag":"hub_RR", "group":["etk800_hub_R","etk800_upperarm_R"]}],
+         ["rh6l", 0.63,   1.3515, 0.4113, {"vkTag":"hub_RL", "group":["etk800_hub_R","etk800_upperarm_R"]}],
          {"nodeWeight":5},
          {"group":"etk800_hub_R"},
-         ["rh5r",-0.74,   1.24,   0.33],
-         ["rh5l", 0.74,   1.24,   0.33],
+         ["rh5r",-0.74,   1.24,   0.33, {"vkTag":"hub_RR"}],
+         ["rh5l", 0.74,   1.24,   0.33, {"vkTag":"hub_RL"}],
 
          {"group":""},
 
@@ -410,11 +410,11 @@
           {"beamSpring":15001000,"beamDamp":1500},
           {"beamDeform":65000,"beamStrength":550000},
           {"deformGroup":"suspensionR", "deformationTriggerRatio":0.01},
-          ["rx1r",  "rh1r",  {"dampCutoffHz":500}],
-          ["rx1l",  "rh1l",  {"dampCutoffHz":500}],
+          ["rx1r",  "rh1r",  {"vkTag":"link_RR", "dampCutoffHz":500}],
+          ["rx1l",  "rh1l",  {"vkTag":"link_RL", "dampCutoffHz":500}],
           {"beamSpring":15001000,"beamDamp":1500},
-          ["rx2r",  "rh3r",  {"dampCutoffHz":500}],
-          ["rx2l",  "rh3l",  {"dampCutoffHz":500}],
+          ["rx2r",  "rh3r",  {"vkTag":"link_RR", "dampCutoffHz":500}],
+          ["rx2l",  "rh3l",  {"vkTag":"link_RL", "dampCutoffHz":500}],
 
           //tie rod arm toe adjust: actuated, see "hydros" (etk854hybrid_rasToe_RR / _RL)
           {"beamSpring":15001000,"beamDamp":1500},
@@ -422,11 +422,11 @@
           //upper arms
           //camber
           {"beamSpring":15001000,"beamDamp":1500},
-          ["rx4r",  "rh6r",  {"beamPrecompression":"$camber_RR","beamPrecompressionTime":0.5,"dampCutoffHz":500}],
-          ["rx4l",  "rh6l",  {"beamPrecompression":"$camber_RR","beamPrecompressionTime":0.5,"dampCutoffHz":500}],
+          ["rx4r",  "rh6r",  {"vkTag":"link_RR", "beamPrecompression":"$camber_RR","beamPrecompressionTime":0.5,"dampCutoffHz":500}],
+          ["rx4l",  "rh6l",  {"vkTag":"link_RL", "beamPrecompression":"$camber_RR","beamPrecompressionTime":0.5,"dampCutoffHz":500}],
           {"beamSpring":15001000,"beamDamp":1500},
-          ["rx5r",  "rh4r",  {"beamPrecompression":"$camber_RR","beamPrecompressionTime":0.5,"dampCutoffHz":500}],
-          ["rx5l",  "rh4l",  {"beamPrecompression":"$camber_RR","beamPrecompressionTime":0.5,"dampCutoffHz":500}],
+          ["rx5r",  "rh4r",  {"vkTag":"link_RR", "beamPrecompression":"$camber_RR","beamPrecompressionTime":0.5,"dampCutoffHz":500}],
+          ["rx5l",  "rh4l",  {"vkTag":"link_RL", "beamPrecompression":"$camber_RR","beamPrecompressionTime":0.5,"dampCutoffHz":500}],
           {"deformGroup":"", "deformationTriggerRatio":""},
 
           //bushing damping

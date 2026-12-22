@@ -12,8 +12,12 @@
 --   regenAllowsSail, throttleRaw, brakeRaw, speedKmh, gearSign (-1/0/1), soc,
 --   k0Current (0 open..1), iceEngageState, iceFireMs, policyWantsIce (VCU ICE
 --   decision without sailing), iceStartUrgent, sportIndex (0..1), tsaFreeze
---   (blocks entry only); iceOn, iceRpm (debug log).
--- Outputs (ctx): sailState, sailActive (ENTER + SAIL), sailSuppressRegen,
+--   (blocks entry only); iceOn, iceRpm (debug log); cr.sailBlock (cruise control
+--   active above its set speed: no entry) and cr.sailExit (its recuperation hold
+--   would act: exit "CRUISE", electric) from etk854hybrid_cruiseRegen; hdc.own (hill
+--   descent control controlling: no entry, a running sail ends "HDC", electric) from
+--   etk854hybrid_hillDescent.
+-- Outputs (ctx): sailActive (ENTER + SAIL), sailSuppressRegen,
 --   sailSuppressDrive, sailIceRequest (nil | "off" | "on"), sailRestartUrgent.
 --   The exit reason is in M.getState().exitReason.
 -- Electrics: etk854hybrid_sailState / _sailActive / _sailTime
@@ -82,6 +86,12 @@ end
 
 local function entryConditionsMet(ctx)
   if ctx.tsaFreeze then return false, "TSA" end
+  -- cruise control active above its set speed: the recuperation hold owns the coast
+  local cr = ctx.cr
+  if cr and cr.sailBlock then return false, "CRUISE" end
+  -- hill descent control holds the crawl speed (recuperation + wheel brakes)
+  local hd = ctx.hdc
+  if hd and hd.own then return false, "HDC" end
   local ok, why = modeAllowsSail(ctx)
   if not ok then return false, why end
   -- entry only: a corner does not abort a running sail
@@ -102,6 +112,11 @@ local function checkExit(ctx, dwell)
   if (ctx.brakeRaw or 0) > SAIL_BRAKE_MAX then return "BRAKE" end
   if (ctx.soc or 1) < SAIL_SOC_MIN then return "SOC" end
   if (ctx.gearSign or 1) <= 0 then return "GEAR" end
+  -- cruise control: the speed is above set + dead band, its regen hold takes over
+  local cr = ctx.cr
+  if cr and cr.sailExit then return "CRUISE" end
+  local hd = ctx.hdc
+  if hd and hd.own then return "HDC" end
 
   local allowed, why = modeAllowsSail(ctx)
   if not allowed then return why end
@@ -126,7 +141,7 @@ local function needsIceAfterSail(ctx, reason)
     -- the policy keeps its persistence; only an urgent pedal restarts here
     return ctx.iceStartUrgent == true
   end
-  -- BRAKE / SLOW / GEAR: stay electric, the policy decides later
+  -- BRAKE / SLOW / GEAR / CRUISE / HDC: stay electric, the policy decides later
   return false
 end
 
@@ -137,7 +152,6 @@ local function publish(ctx)
 end
 
 local function setCtxOutputs(ctx, suppressRegen, suppressDrive, iceRequest)
-  ctx.sailState         = state.phase
   ctx.sailActive        = (state.phase == "SAIL" or state.phase == "SAIL_ENTER")
   ctx.sailSuppressRegen = suppressRegen
   ctx.sailSuppressDrive = suppressDrive
@@ -301,12 +315,6 @@ function M.updateGFX(ctx, dt)
       state.phase, state.sailTime, ctx.speedKmh or 0, ctx.throttleRaw or 0,
       ctx.brakeRaw or 0, state.k0Cmd, tostring(ctx.iceOn), state.exitReason))
   end
-end
-
-function M.updateFixedStep(ctx, dt) end
-
-function M.reset(ctx)
-  M.init(ctx)
 end
 
 function M.getState()

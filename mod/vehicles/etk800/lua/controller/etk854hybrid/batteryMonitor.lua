@@ -4,9 +4,9 @@
 --
 -- Reads:  energyStorage "mainBattery", obj:getEnvironmentTemperature
 -- Writes: etk854hybrid_batterySoc [%], _batteryFraction, _batteryBand,
---   _evAvailable / _regenAllowed (0/1), _evPowerFraction / _regenAcceptFraction;
---   ctx.soc, socPercent, evPowerFraction, regenAcceptFraction, batteryBand,
---   evLockoutActive, evColdDeratingFraction
+--   _evAvailable (0/1), _evPowerFraction;
+--   ctx.soc, evPowerFraction, regenAcceptFraction, evLockoutActive,
+--   evColdDeratingFraction
 
 local M = {}
 M.name = "batteryMonitor"
@@ -136,16 +136,12 @@ local function publish(ctx)
   electrics.values.etk854hybrid_batteryFraction     = state.soc
   electrics.values.etk854hybrid_batteryBand         = state.band
   electrics.values.etk854hybrid_evAvailable         = (state.evPowerFrac > 0) and 1 or 0
-  electrics.values.etk854hybrid_regenAllowed        = (state.regenAcceptFrac > 0) and 1 or 0
   electrics.values.etk854hybrid_evPowerFraction     = state.evPowerFrac
-  electrics.values.etk854hybrid_regenAcceptFraction = state.regenAcceptFrac
 
   if ctx then
     ctx.soc                    = state.soc
-    ctx.socPercent             = state.socPercent
     ctx.evPowerFraction        = state.evPowerFrac
     ctx.regenAcceptFraction    = state.regenAcceptFrac
-    ctx.batteryBand            = state.band
     ctx.evLockoutActive        = state.evLockoutActive
     ctx.evColdDeratingFraction = state.coldDerate
   end
@@ -208,13 +204,6 @@ function M.updateGFX(ctx, dt)
   publish(ctx)
 end
 
-function M.updateFixedStep(ctx, dt)
-end
-
-function M.reset(ctx)
-  resync(ctx)
-end
-
 -- ===========================================================
 -- Accessors
 -- ===========================================================
@@ -231,16 +220,5 @@ function M.getState()
     initialized      = state.initialized,
   }
 end
-
--- pure helpers for other modules / tests
-M._classifyBand          = classifyBand
-M._evDrivePowerFraction  = evDrivePowerFraction
-M._regenAcceptFraction   = regenAcceptFraction
-M.SOC_CRIT      = SOC_CRIT
-M.SOC_LOW1      = SOC_LOW1
-M.SOC_LOW2      = SOC_LOW2
-M.SOC_NORMAL_LO = SOC_NORMAL_LO
-M.SOC_TOP1      = SOC_TOP1
-M.SOC_TOP2      = SOC_TOP2
 
 return M

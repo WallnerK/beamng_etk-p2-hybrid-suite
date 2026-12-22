@@ -82,17 +82,26 @@ angular.module('beamng.apps')
 
   // Status chips. w = fixed width (u) = longest label (~3.9 u/char) + ~4 u
   // padding per side; dot chips need w >= text + 14. The 296 u row holds all
-  // but AIR (294 u); with AIR shown the ICE chip is skipped.
+  // but AIR (294 u); with AIR shown the ICE chip is skipped. OFFROAD (after
+  // ICE) shows only while the offroad level is not OFF and may be skipped;
+  // HDC (after OFFROAD) only while the offroad level is on: armed, holding, or
+  // HDC OFF (wider, no dot: HDC_OFF_W) when the driver switched it off.
+  // CHG (first) only while the car charges at a charging station, parked with
+  // READY off (etk854hybrid_extCharging of the charge port part).
   const CHIP_Y = 55, CHIP_H = 11, CHIP_GAP = 4
   const CHIPS = [
+    { key: 'cChg',  w: 50 },   // CONNECTING / CHG 7.2 kW
     { key: 'cProg', w: 70 },   // shift program + gear, e.g. "SPORT+ · S3▲4"
     { key: 'cAwd',  w: 26 },   // AWD / 2WD
     { key: 'cDiff', w: 46, dot: true, dotFill: C.text },  // LSD nn %, dot = slip hold
     { key: 'cTrl',  w: 48 },   // trailer / leveling / TSA
     { key: 'cAir',  w: 44, dot: true },  // AIR 8.4 / AIR LOW / TRL BRK / AIR OFF
     { key: 'cIce',  w: 54 },   // ICE engage state
+    { key: 'cOfr',  w: 42 },   // OFFROAD / OFFRD ▲ / OFFRD ▼ / OFFRD SPD / OFFRD FLT
+    { key: 'cHdc',  w: 30, dot: true },  // HDC: dim = armed, green = holding, dot = wheel brakes; HDC OFF grey
     { key: 'cFan',  w: 30 }    // FAN n
   ]
+  const HDC_OFF_W = 38         // HDC OFF still fits behind LSD, ICE and OFFROAD
   const DOT_INSET = 6          // dot centre from the chip's right edge
   function chip(c) {
     const tx = c.dot ? BAR_X + (c.w - DOT_INSET + 1) / 2 : BAR_X + c.w / 2
@@ -304,9 +313,15 @@ angular.module('beamng.apps')
   // re-flow the row). Pump direction only with trailer mode on.
   const LEVEL_ALERT   = { MAX: 1, FAULT: 1 }
   const LEVEL_TRAILER = { RAISE: 1, LOWER: 1, MAX: 1, FAULT: 1 }
+  // offroad level state -> [chip label, colour]; OFF = no chip
+  const OFFROAD_LABEL = {
+    ON: ['OFFROAD', C.green], RAISING: ['OFFRD ▲', C.blueLt],
+    LOWERING: ['OFFRD ▼', C.blueLt], SPEED: ['OFFRD SPD', C.amber],
+    FAULT: ['OFFRD FLT', C.red]
+  }
 
   // rear diff lock chip colour per preset (etk854hybrid_diffLock.lua)
-  const DIFF_COLOR = { SPORT: C.blue, TRACK: C.amber, DRIFT: C.red }
+  const DIFF_COLOR = { SPORT: C.blue, TRACK: C.amber, DRIFT: C.red, OFFROAD: C.green }
 
   // ECO PRO pedal ruler: segment colours and zone labels (pedalZone 1..5)
   const RUL_COLOR = [C.blue, C.blueLt, C.text, C.amber, C.red]
@@ -379,7 +394,15 @@ angular.module('beamng.apps')
       let chipLayout = null
       const chipKey = {}
       const chipDef = {}
-      for (let i = 0; i < CHIPS.length; i++) chipDef[CHIPS[i].key] = CHIPS[i]
+      for (let i = 0; i < CHIPS.length; i++) chipDef[CHIPS[i].key] = Object.assign({}, CHIPS[i])
+      // other width / no dot for a longer label (this app instance only); before setChip
+      function shapeChip(key, w, dot) {
+        const c = chipDef[key]
+        if (c.w === w && c.dot === dot) return
+        c.w = w; c.dot = dot
+        set(key + 'box', 'width', w)
+        chipLayout = null
+      }
       // squeeze a label that is wider than its fixed chip (measured once per
       // label change; the rendered width also covers a fallback font)
       function fitChip(key, label) {
@@ -481,7 +504,7 @@ angular.module('beamng.apps')
         chipLayout = sig
         let x = BAR_X
         for (let i = 0; i < CHIPS.length; i++) {
-          const c = CHIPS[i]
+          const c = chipDef[CHIPS[i].key]
           // a chip that would run past the SOC bar's right end is hidden
           const on = sig.charAt(i) === '1' && x + c.w <= BAR_X + BAR_W
           show(c.key, on)
@@ -496,7 +519,7 @@ angular.module('beamng.apps')
       // AIR chip (null = no receiver). AIR LOW = below the 4.14 bar spring-brake
       // release; TRL BRK = trailer spring brakes hold with our parking brake
       // off; amber = protection valve shut; dot = compressor running.
-      let lastAirDot = null, lastDiffDot = null
+      let lastAirDot = null, lastDiffDot = null, lastHdcDot = null
       function airChip(e) {
         const st = e.etk854hybrid_airState
         if (typeof st !== 'string' || st === '' || st === 'NO TANK') return null
@@ -537,14 +560,13 @@ angular.module('beamng.apps')
       }
 
       // ------------------------------------------------------------- SOC
-      // batterySoc is percent; fraction fallback + rescale as a guard
+      // batterySoc is always percent (1 = 1 %); batteryFraction only when it is missing
       function updateSoc(e, edrive) {
         let soc = num(e.etk854hybrid_batterySoc)
         if (soc === null) {
           const frac = num(e.etk854hybrid_batteryFraction)
           soc = frac === null ? null : frac * 100
         }
-        if (soc !== null && soc <= 1.5) soc *= 100
         const socPct = soc === null ? 0 : Math.max(0, Math.min(100, soc))
 
         txt('socpct', soc === null ? '--%' : Math.round(socPct) + '%')
@@ -687,6 +709,13 @@ angular.module('beamng.apps')
       // --------------------------------------------------- status chips
       // nil channel (part not fitted) -> chip hidden
       function updateChips(e) {
+        // external charging: parked (< 1 m/s) with READY off, as the cluster's charging
+        // view; kW in 0.1 steps, "CONNECTING" as there while the charger connects (< 0.05 kW)
+        const chgOn = (num(e.etk854hybrid_extCharging) || 0) > 0.5 && (num(e.ignitionLevel) || 0) < 2 &&
+          Math.abs(num(e.wheelspeed) || 0) < 1.0
+        const chgKw = chgOn ? Math.max(0, num(e.etk854hybrid_extChargeKw) || 0) : 0
+        setChip('cChg', chgOn ? (chgKw < 0.05 ? 'CONNECTING' : 'CHG ' + chgKw.toFixed(1) + ' kW') : null, C.green)
+
         // Program + gear + recommendation ("MANUAL · M3▲4"); gear needs the
         // cluster module
         const sp = e.etk854hybrid_shiftProgram
@@ -725,6 +754,21 @@ angular.module('beamng.apps')
         else if (trlOn && tsState === 'FAULT') { trlLabel = 'TSA FAULT'; trlColor = C.red }
         setChip('cTrl', trlLabel, trlColor)
 
+        // offroad level (nil channel = feature absent, OFF = hidden)
+        const ofr = typeof e.etk854hybrid_offroad === 'string' ? e.etk854hybrid_offroad.toUpperCase() : ''
+        setChip('cOfr', OFFROAD_LABEL[ofr] ? OFFROAD_LABEL[ofr][0] : null, OFFROAD_LABEL[ofr] ? OFFROAD_LABEL[ofr][1] : C.dim)
+
+        // hill descent control (nil = not fitted, 0 = off -> hidden, but HDC OFF while the
+        // offroad level is on and the driver switched it off, etk854hybrid_hdcOff); dot = its
+        // wheel brakes act (> 40 Nm, the brake-light threshold)
+        const hdc = num(e.etk854hybrid_hdc)
+        const hdcOn = hdc !== null && hdc >= 0.5
+        const hdcOff = !hdcOn && (num(e.etk854hybrid_hdcOff) || 0) > 0.5
+        shapeChip('cHdc', hdcOff ? HDC_OFF_W : 30, !hdcOff)
+        setChip('cHdc', hdcOn ? 'HDC' : (hdcOff ? 'HDC OFF' : null), hdcOn && hdc >= 1.5 ? C.green : C.dim)
+        const hdcDot = hdcOn && hdc >= 1.5 && (num(e.etk854hybrid_hdcBrakeNm) || 0) > 40
+        if (hdcDot !== lastHdcDot) { lastHdcDot = hdcDot; show('cHdcdot', hdcDot) }
+
         const air = airChip(e)
         setChip('cAir', air ? air.label : null, air ? air.color : C.dim)
         const airDot = !!(air && air.running)
@@ -742,7 +786,9 @@ angular.module('beamng.apps')
 
       // ---------------------------------------------------- status line
       function updateStatus(e, edrive, k0, boost, sail) {
-        const de = String(e.etk854hybrid_deMode || 'COMFORT').replace('_', ' ')
+        // SPORT + DSC OFF, rear-driven: SPORT DRIFT (etk854hybrid_sportDrift)
+        const de = num(e.etk854hybrid_sportDrift) > 0.5 ? 'SPORT DRIFT'
+          : String(e.etk854hybrid_deMode || 'COMFORT').replace('_', ' ')
         txt('stLeft', de + ' · ' + (EDRIVE_LABEL[edrive] || edrive))
 
         let right = 'K0 ' + (k0 > 0.9 ? 'CLOSED' : (k0 > 0.1 ? 'SLIP' : 'OPEN'))

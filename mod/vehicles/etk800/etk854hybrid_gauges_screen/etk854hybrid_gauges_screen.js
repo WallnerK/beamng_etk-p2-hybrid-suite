@@ -8,6 +8,19 @@
 //                            computer: fuelL fuelRangeKm instL100 instLh
 //                            instMode instBar avgL100 tripKm avgKwh }
 // AIR chips: etk854hybrid_air* / trailerSpringCoef / parkingbrake.
+// SET chip: etk854hybrid_cruiseSetKmh (stock cruise control set speed while it
+// is active, else 0), shown in the game's speed unit, kept in every view.
+// HDC chip: etk854hybrid_hdc (0 off | 1 armed | 2 holding; 0 also when the hill
+// descent control is not fitted) + etk854hybrid_hdcSetKmh: "HDC 8" green while
+// it holds the set speed (game speed unit), "HDC" dim while armed; every view.
+// etk854hybrid_hdcOff = 1 (offroad level on, switched off by the driver): grey
+// "HDC OFF". Same colours as the HUD, the Actions app and the centre screen.
+// CHARGE view: etk854hybrid_extCharging (0 / 1, charge port part; 0 also when it
+// is not fitted), _extChargeKw [kW], _extChargeEtaMin [min, 0 = unknown]. While
+// it is 1 with READY off and the car standing (ignitionLevel < 2, wheelspeed
+// < CHG.vMax) the view is replaced by the charging view (plug, CHARGING, SOC,
+// kW, time left; bowl: gear box + warning chips). Static, so a steady charge
+// writes nothing; never shown with READY on or rolling.
 // ECO PRO demand caret: etk854hybrid_pedalZone (1 EV zone | 2 EV MAX plateau |
 // 3 hybrid band | 4 kick | 5 kickdown), _pedalEvFrac, _pedalBandFrac,
 // _pedalIceJoin (> 0 = split map live), _evZoneOpen, _iceDeficitS.
@@ -25,7 +38,9 @@
 // (data-views groups switched by opacity: getComputedTextLength needs laid-out
 // text, so never display:none), so no memo (__t, __k, zoneKey, chipKey) holds
 // another view's geometry. Shared: header, chips, power meter, bottom strip,
-// the HYBRID gear box (MINIMAL) and the toast.
+// the HYBRID gear box (MINIMAL) and the toast. A group that the current view
+// does not show is neither updated nor animated (its memos keep the last
+// state); the frame that selects a view updates it before setView() shows it.
 //
 // Plain DOM on one inline SVG, every write memoised. No CSS animations (the
 // vehicle web view freezes, see the css): animate() runs per data frame.
@@ -87,10 +102,13 @@
   var REGEN_CHIP = { OFF: "REGEN OFF", LOW: "REGEN LOW", HIGH: "REGEN HIGH" };
   var LEVEL_ALERT = { MAX: 1, FAULT: 1 };
 
-  // letter in the data-views attribute
-  var VIEW_CODE = { HYBRID: "H", EFFICIENCY: "E", SPORT: "S", MINIMAL: "M" };
+  // letter in the data-views attribute; CHARGE is not selectable (viewOf)
+  var VIEW_CODE = { HYBRID: "H", EFFICIENCY: "E", SPORT: "S", MINIMAL: "M", CHARGE: "C" };
   // the toast covers the mid block of every view
-  var MID_IDS = ["mid", "efMid", "spMid", "mnMid"];
+  var MID_IDS = ["mid", "efMid", "spMid", "mnMid", "chgMid"];
+  // charging view gate: wheelspeed below vMax [m/s] (the charge port ends a session
+  // at 1 m/s), READY off; kW shown from kwMin, below it the charger is connecting
+  var CHG = { vMax: 1.0, kwMin: 0.05, etaMaxMin: 5999 };
   // pedalZone 1..5, HUD wording
   var PEDAL_ZONE = ["", "EV", "EV FULL", "HYBRID", "ICE", "KICKDOWN"];
   var DSC_TXT = { DSC: ["DSC", C.blueLt], DTC: ["DTC", C.amber], OFF: ["DSC OFF", C.amber] };
@@ -277,6 +295,12 @@
     }, Math.max(0.6, Math.min(8, seconds || 1.8)) * 1000);
   }
 
+  // info line of a combined toast: the automatic recuperation level (SPORT)
+  // changes in the same tick as the DE / DSC / drift change that caused it
+  function rlInfo(v) {
+    return v.rl !== prev.rl && v.rl ? "RECUPERATION " + v.rl : "";
+  }
+
   function detectChanges(v) {
     if (!prev) {
       prev = v;
@@ -284,19 +308,29 @@
     }
     // no toasts while the page settles after spawn
     if (now() - startT > 2500 && v.hasVcu) {
-      if (v.de !== prev.de && v.de) {
-        toast(DE_LABEL[v.de] || v.de, "DRIVE MODE", DE_COLOR[v.de] || C.text);
+      if (v.drift !== prev.drift && !v.drift && v.de === prev.de && v.dsc !== prev.dsc && v.dsc) {
+        // drift ended by DSC / DTC: the stability change leads, recuperation as info
+        toast(v.dsc === "OFF" ? "DSC OFF" : v.dsc, "STABILITY", v.dsc === "DSC" ? C.blueLt : C.amber, rlInfo(v));
+      } else if (v.drift !== prev.drift) {
+        // SPORT DRIFT on / off (DSC, 2WD or trailer mode): one toast for all of it
+        var dInfo = rlInfo(v) || (v.dsc !== prev.dsc && v.dsc ? (v.dsc === "OFF" ? "DSC OFF" : v.dsc)
+          : (v.awd !== prev.awd && v.awd ? (v.awd === "AWD" ? "ALL WHEEL DRIVE" : "REAR WHEEL DRIVE")
+          : (v.trl !== prev.trl ? (v.trl ? "TRAILER MODE ON" : "TRAILER MODE OFF") : "")));
+        toast(v.drift ? "SPORT DRIFT" : (DE_LABEL[v.de] || v.de), "DRIVE MODE", DE_COLOR[v.de] || C.text, dInfo);
+      } else if (v.de !== prev.de && v.de) {
+        toast(DE_LABEL[v.de] || v.de, "DRIVE MODE", DE_COLOR[v.de] || C.text, rlInfo(v));
       } else if (v.ed !== prev.ed && v.ed) {
         var info = v.ed === "BATTERY_CONTROL" && v.tgt !== null ? "TARGET " + Math.round(v.tgt * 100) + " %" : "";
         toast(ED_LABEL[v.ed] || v.ed, "EV", ED_COLOR[v.ed] || C.blueLt, info);
+      } else if (v.dsc !== prev.dsc && v.dsc) {
+        // ahead of the recuperation toast, which it carries in SPORT
+        toast(v.dsc === "OFF" ? "DSC OFF" : v.dsc, "STABILITY", v.dsc === "DSC" ? C.blueLt : C.amber, rlInfo(v));
       } else if (v.rl !== prev.rl && v.rl) {
         toast(v.rl, "RECUPERATION", v.rl === "OFF" ? C.muted : C.green);
       } else if (v.awd !== prev.awd && v.awd && prev.awd) {
         toast(v.awd, "DRIVETRAIN", v.awd === "AWD" ? C.blue : C.text, v.awd === "AWD" ? "ALL WHEEL DRIVE" : "REAR WHEEL DRIVE");
       } else if (v.trl !== prev.trl) {
         toast(v.trl ? "ON" : "OFF", "TRAILER MODE", v.trl ? C.amber : C.muted);
-      } else if (v.dsc !== prev.dsc && v.dsc) {
-        toast(v.dsc === "OFF" ? "DSC OFF" : v.dsc, "STABILITY", v.dsc === "DSC" ? C.blueLt : C.amber);
       } else if (v.boost !== prev.boost) {
         toast(v.boost > 0 ? "STAGE " + v.boost : "STOCK", "E-BOOST", v.boost > 0 ? C.orange : C.text);
       }
@@ -340,6 +374,12 @@
     else if (v.dsc === "OFF") { list.push(["DSC OFF", C.amber, blinkDsc]); }
     else if (blinkDsc) { list.push(["DSC", C.amber, true]); }
     if (v.lvlAlert) { list.push(["LEVEL", C.red, false]); }
+    // hill descent control: set speed while holding (green), dim while armed
+    if (v.hdc) { list.push([v.hdc, v.hdcOn ? C.green : C.muted, false]); }
+    // cruise control active: set speed (green as the cruise lamp of the class)
+    if (v.cc) { list.push([v.cc, C.green, false]); }
+    // HDC switched off by the driver: grey, behind the cruise set speed (two chip slots)
+    if (v.hdcOff && !v.hdc) { list.push(["HDC OFF", C.dim, false]); }
     if (v.trl) { list.push(["TRAILER", C.amber, false]); }
     if (v.awd === "2WD") { list.push(["2WD", C.text, false]); }
     if (v.op) { list.push(["ONE PEDAL", C.green, false]); }
@@ -353,8 +393,9 @@
     }
     return list;
   }
-  // per view: MINIMAL keeps warnings + DSC; EFFICIENCY / SPORT drop the chips
-  // their column already shows (regen; dsc, boost). Unknown labels = info.
+  // per view: MINIMAL keeps warnings, DSC, the cruise set speed and HDC; EFFICIENCY /
+  // SPORT drop the chips their column already shows (regen; dsc, boost).
+  // Unknown labels = info.
   var CHIP_KIND = {
     "BATT LOW": "warn", "AIR LOW": "warn", "TRL BRK": "warn", LEVEL: "warn",
     DSC: "dsc", DTC: "dsc", "DSC OFF": "dsc",
@@ -362,14 +403,17 @@
   };
   function chipKind(label) {
     if (CHIP_KIND.hasOwnProperty(label)) { return CHIP_KIND[label]; }
+    if (label.indexOf("SET ") === 0) { return "cruise"; }
+    if (label === "HDC" || label.indexOf("HDC ") === 0) { return "cruise"; }
     return label.indexOf("BOOST ") === 0 ? "boost" : "info";
   }
+  // CHARGE (parked, READY off): warnings only
   function chipsFor(view, list) {
     if (view === "HYBRID") { return list; }
     var out = [];
     for (var i = 0; i < list.length; i++) {
       var k = chipKind(list[i][0]);
-      var keep = view === "MINIMAL" ? (k === "warn" || k === "dsc") :
+      var keep = view === "CHARGE" ? k === "warn" : view === "MINIMAL" ? (k === "warn" || k === "dsc" || k === "cruise") :
         !((view === "EFFICIENCY" && k === "regen") || (view === "SPORT" && (k === "dsc" || k === "boost")));
       if (keep) { out.push(list[i]); }
     }
@@ -412,7 +456,7 @@
     attr(t, "x", (x0 + (hasDot ? (bw - 3) / 2 : bw / 2)).toFixed(1));
     attr(dot, "cx", (x0 + bw - 5.5).toFixed(1));
     attr(dot, "opacity", hasDot ? "1" : "0");
-    attr(t, "fill", c[1] === C.muted ? C.muted : C.text);
+    attr(t, "fill", c[1] === C.muted || c[1] === C.dim ? C.muted : C.text);
     attr(box, "stroke", c[1]);
     attr(g, "opacity", "1");
     g.__blink = !!c[2];
@@ -430,40 +474,46 @@
   // coarse steps, but the page stays live.
   var FLOW_PERIOD_MS = 450;   // one dash period (6 px) per 0.45 s
   var BLINK_PERIOD_MS = 500;  // 0.25 s on / 0.25 s dim
+  // element lists, filled by init(): flow links (HYBRID), chips (every view)
+  var anim = { links: [], chips: [] };
+  function blink(g, lit) {
+    if (g) { attr(g, "opacity", g.__blink && !lit ? "0.25" : "1"); }
+  }
+  // demand caret: hidden / steady / 1 Hz pulse on the EV MAX plateau
+  function caret(md, t) {
+    if (!md) { return; }
+    var op = "0";
+    if (md.__vis) {
+      op = md.__pulse ? (0.725 + 0.275 * Math.cos(2 * Math.PI * (t % DEM.pulseMs) / DEM.pulseMs)).toFixed(2) : "1";
+    }
+    attr(md, "opacity", op);
+  }
+  // Runs after setView(): elements that only the HYBRID / SPORT / EFFICIENCY view
+  // shows are animated in that view alone.
   function animate() {
     var t = now();
-    var ph = (t % FLOW_PERIOD_MS) / FLOW_PERIOD_MS;
-    var links = [$.lnIceA, $.lnIceB, $.lnBat, $.lnWhl];
-    for (var i = 0; i < links.length; i++) {
-      var el = links[i];
-      if (!el) { continue; }
-      var m = el.__mode;
-      var off = m === "fwd" ? 6 * (1 - ph) : (m === "rev" ? 6 * ph : 0);
-      attr(el, "stroke-dashoffset", off.toFixed(1));
-    }
     var lit = (t % BLINK_PERIOD_MS) < BLINK_PERIOD_MS / 2;
-    var bl = [$.chip1, $.chip2, $.icIce, $.spDsc];
-    for (var j = 0; j < bl.length; j++) {
-      var g = bl[j];
-      if (!g) { continue; }
-      if (g === $.icIce || g === $.spDsc) {
-        attr(g, "opacity", g.__blink && !lit ? "0.25" : "1");
-      } else if (g.__a && g.__a.opacity !== "0") {
-        // visible chip: blink between 1 and 0.25; setChip hides with "0"
-        attr(g, "opacity", g.__blink && !lit ? "0.25" : "1");
+    if (viewNow === "HYBRID") {
+      var ph = (t % FLOW_PERIOD_MS) / FLOW_PERIOD_MS;
+      var links = anim.links;
+      for (var i = 0; i < links.length; i++) {
+        var el = links[i];
+        var m = el.__mode;
+        var off = m === "fwd" ? 6 * (1 - ph) : (m === "rev" ? 6 * ph : 0);
+        attr(el, "stroke-dashoffset", off.toFixed(1));
       }
+      blink($.icIce, lit);
+    } else if (viewNow === "SPORT") {
+      blink($.spDsc, lit);
     }
-    // demand carets: hidden / steady / 1 Hz pulse on the EV MAX plateau
-    var cr = [$.mDem, $.efDem];
-    for (var k = 0; k < cr.length; k++) {
-      var md = cr[k];
-      if (!md) { continue; }
-      var op = "0";
-      if (md.__vis) {
-        op = md.__pulse ? (0.725 + 0.275 * Math.cos(2 * Math.PI * (t % DEM.pulseMs) / DEM.pulseMs)).toFixed(2) : "1";
-      }
-      attr(md, "opacity", op);
+    var chips = anim.chips;
+    for (var j = 0; j < chips.length; j++) {
+      var g = chips[j];
+      // visible chip: blink between 1 and 0.25; setChip hides with "0"
+      if (g.__a && g.__a.opacity !== "0") { blink(g, lit); }
     }
+    caret($.mDem, t);
+    if (viewNow === "EFFICIENCY") { caret($.efDem, t); }
   }
   function setIcon(el, color, lit) {
     attr(el, "stroke", color);
@@ -477,6 +527,7 @@
   var L_PER_GAL = 3.785411784;
   var KM_PER_MI = 1.609344;
   var KM_TO_MI = 0.621371; // EV range display factor, not 1 / KM_PER_MI (rounds differently)
+  var KM_TO_MPH = 1 / KM_PER_MI; // cruise set speed: km/h -> mph (the stock speedometer factor)
   var MPG_L100 = 235.214583; // mpg = 235.21 / (l/100 km)
   var OBC_BAR_Y = 207, OBC_BAR_H = 40;
   var obcFitKey = "";
@@ -546,7 +597,7 @@
 
   // ------------------------------------------------------------------ views
   function viewOf(v) {
-    return (typeof v === "string" && VIEW_CODE.hasOwnProperty(v)) ? v : "HYBRID";
+    return (typeof v === "string" && v !== "CHARGE" && VIEW_CODE.hasOwnProperty(v)) ? v : "HYBRID";
   }
   function setView(v) {
     if (v === viewNow) { return; }
@@ -728,6 +779,41 @@
     attr($.spKw, "fill", x.kwCol);
   }
 
+  // ------------------------------------------------------- CHARGE view
+  // time to the charge target as the centre screen's charging card writes it:
+  // "1 h 20 min" / "1 h 05 min" / "45 min" / "< 1 min", whole minutes rounded up
+  // (the car is not done before); 0 / missing = unknown -> "--"
+  function etaText(min) {
+    if (min === null || !(min > 0)) { return "--"; }
+    if (min < 1) { return "< 1 min"; }
+    var m = Math.min(CHG.etaMaxMin, Math.ceil(min));
+    if (m < 60) { return m + " min"; }
+    var h = Math.floor(m / 60);
+    var r = m - h * 60;
+    return h + " h " + (r < 10 ? "0" : "") + r + " min";
+  }
+  // charging state from the charge port channels, null = no charging view
+  // (missing channels arrive as 0 = not charging)
+  function chargeOf(e, ign, speed) {
+    if (!((num(e.etk854hybrid_extCharging) || 0) > 0.5) || ign >= 2 || speed >= CHG.vMax) { return null; }
+    var kw = num(e.etk854hybrid_extChargeKw);
+    return { kw: kw === null ? 0 : Math.max(0, kw), eta: num(e.etk854hybrid_extChargeEtaMin) };
+  }
+  function applyCharge(x) {
+    var c = x.chg;
+    txt($.chgRngVal, x.rngTxt);
+    txt($.chgRngUnit, x.imperial ? "mi" : "km");
+    // floor as the centre screen: 99.6 % must not read 100 % while the car still charges
+    txt($.chgSocVal, x.socPct === null ? "--" : String(Math.floor(x.socPct + 1e-6)));
+    attr($.chgSocBar, "width", x.socPct === null ? "0" : (54 * x.socPct / 100).toFixed(1));
+    attr($.chgBatFill, "width", x.socPct === null ? "0" : (20 * x.socPct / 100).toFixed(1));
+    setText($.chgEta, etaText(c.eta), 62);
+    // connecting: pilot signal / contactors, no current yet
+    var conn = c.kw < CHG.kwMin;
+    setText($.chgKw, conn ? "CONNECTING" : c.kw.toFixed(1) + " kW", 62);
+    attr($.chgKw, "fill", conn ? C.blueLt : C.green);
+  }
+
   function applyMinimal(x) {
     txt($.mnSocVal, x.socPct === null ? "--" : String(Math.round(x.socPct)));
     attr($.mnSoc, "fill", x.low ? C.red : C.text);
@@ -741,8 +827,10 @@
   // Called by apply() in this order with the values it derived.
 
   // driving experience / EV mode
-  function applyHeader(hasVcu, de, ed) {
-    setText($.deMode, hasVcu ? (DE_LABEL[de] || (de ? de.replace(/_/g, " ") : "")) : "", 92);
+  // drift: SPORT + DSC OFF, rear-driven (etk854hybrid_sportDrift)
+  function applyHeader(hasVcu, de, ed, drift) {
+    var deTxt = drift ? "SPORT DRIFT" : (DE_LABEL[de] || (de ? de.replace(/_/g, " ") : ""));
+    setText($.deMode, hasVcu ? deTxt : "", 92);
     var deCol = DE_COLOR[de] || C.text;
     attr($.deMode, "fill", deCol);
     attr($.deRule, "fill", deCol);
@@ -813,8 +901,8 @@
     attr($.lnIceB, "y1", (178.5 + gap + 1.2).toFixed(2));
   }
 
-  // power meter bars + system power
-  function applyMeter(on, ev, total, kwCol) {
+  // power meter bars (every view but MINIMAL)
+  function applyMeter(on, ev, total) {
     var sT = q(sOf(total));
     if (on && total > 0.5) {
       var sE = q(sOf(Math.max(0, Math.min(ev, total))));
@@ -830,7 +918,10 @@
       attr($.mBarI, "d", "M0 0");
       attr($.mBarR, "d", "M0 0");
     }
+  }
 
+  // system power below the gear (HYBRID only)
+  function applyKw(on, total, kwCol) {
     var kwShown = on ? Math.round(total) : 0;
     txt($.kw, String(kwShown));
     attr($.kw, "fill", kwCol);
@@ -839,34 +930,41 @@
   // ECO PRO demand caret. zone 1: inside the EV zone by torque / knee; 2: on
   // the edge, pulsing; 3-5: beyond the edge by band position, amber while the
   // load integral (iceDeficitS) builds towards an ICE start. Smooths dem and
-  // returns the caret colour.
+  // returns the caret colour. The smoothing runs in every view (no jump when
+  // the meter comes back); the caret itself is not drawn in MINIMAL (no meter).
   function applyDemand(demOn, zone, dEv, dBand, evLimit, iceOn, e, vw) {
     var tDem = now();
     var demFill = C.blueLt;
+    var meter = vw !== "MINIMAL" && vw !== "CHARGE";
     if (demOn) {
       var sEdge = sOf(evLimit);
       var sTgt = zone === 1 ? ARC.s0 + (sEdge - ARC.s0) * dEv : (zone === 2 ? sEdge : sEdge + (1 - sEdge) * dBand);
       var dtDem = Math.min(0.5, Math.max(0, (tDem - dem.t) / 1000));
       dem.s = (dem.s === null || !dem.vis) ? sTgt : dem.s + (sTgt - dem.s) * (1 - Math.exp(-dtDem / DEM.tauS));
-      attr($.mDem, "d", caretD(q(dem.s)));
       var defS = num(e.etk854hybrid_iceDeficitS) || 0;
       demFill = zone <= 2 ? C.blueLt : ((zone === 3 && defS > 0.02 && !iceOn) ? C.amber : C.text);
-      attr($.mDem, "fill", demFill);
+      if (meter) {
+        attr($.mDem, "d", caretD(q(dem.s)));
+        attr($.mDem, "fill", demFill);
+      }
     }
     dem.t = tDem;
     dem.vis = demOn;
     if ($.mDem) {
       // the EFFICIENCY view draws its own, larger caret (efDem)
-      $.mDem.__vis = demOn && vw !== "EFFICIENCY";
+      $.mDem.__vis = demOn && meter && vw !== "EFFICIENCY";
       $.mDem.__pulse = demOn && zone === 2;
     }
     return demFill;
   }
 
-  // shift program + gear box (MINIMAL shows the same box)
-  function applyGearBox(progTxt, gl, gCol, showHint, hintG, gActual) {
+  // shift program above the gear box (HYBRID only)
+  function applyProg(progTxt) {
     setText($.prog, progTxt, 96);
     attr($.prog, "fill", progColor(progTxt));
+  }
+  // gear box (HYBRID; MINIMAL shows the same box)
+  function applyGearBox(gl, gCol, showHint, hintG, gActual) {
     drawGear($.gear, $.gHint, $.gHintTri, $.gHintTxt, GEAR_GEO_H, gl, gCol, showHint, hintG, gActual);
   }
 
@@ -945,6 +1043,7 @@
     var evFrac = num(e.etk854hybrid_evPowerFraction);
     if (evFrac === null) { evFrac = 1; }
     var rl = str(e.etk854hybrid_regenLevel);
+    var drift = (num(e.etk854hybrid_sportDrift) || 0) > 0.5;
     var band = str(e.etk854hybrid_batteryBand);
     var dsc = str(e.etk854hybrid_dscMode);
     // qualified DSC lamp (gaugeData); the raw tcActive lights on any DSE didAct
@@ -957,6 +1056,12 @@
     var fan = Math.round(num(e.etk854hybrid_fanStage) || 0);
     var op = (num(e.etk854hybrid_onePedalHold) || 0) > 0.5;
     var vw = viewOf(e.etk854hybrid_clusterView);
+    // external charging (parked, READY off) replaces the view
+    var chg = chargeOf(e, ign, speed);
+    if (chg) { vw = "CHARGE"; }
+    var ccKmh = num(e.etk854hybrid_cruiseSetKmh);
+    var hdcSt = num(e.etk854hybrid_hdc);
+    var hdcKmh = num(e.etk854hybrid_hdcSetKmh);
 
     // ---------------- scale (Lua module, else boost-stage fallback)
     var iceKw = num(gd.iceKw);
@@ -991,7 +1096,10 @@
       evGate.since = 0;
     }
     if (ecoSplit && !evGate.open) { evLimit = 0; }
-    updateZones(evLimit, iceKw);
+    // what the view shows: HYBRID-only groups (data-views "H"), power meter ("HES")
+    var hyb = vw === "HYBRID";
+    var meter = vw !== "MINIMAL" && vw !== "CHARGE";
+    if (meter) { updateZones(evLimit, iceKw); }
 
     // ---------------- derived values (pure), shared with the other views
     var socPct = soc === null ? null : Math.max(0, Math.min(100, soc));
@@ -1040,43 +1148,52 @@
     var showHint = hintG >= 1 && gActual !== null && gActual >= 1 && hintG !== Math.round(gActual) &&
       (gc0 === "D" || gc0 === "S" || gc0 === "M");
 
-    // ---------------- HYBRID view (also the shared parts)
-    applyHeader(hasVcu, de, ed);
-    applySoc(socPct, low, showTgt, tgt);
-    applyRange(rngTxt, imperial, evUsable);
-    applyPhase(P);
-    applyFlow(on, sail, ice, ev, total, k0, iceOn, starting, socPct, low, speed);
-    applyMeter(on, ev, total, kwCol);
+    // ---------------- HYBRID view and the shared parts, each only while shown
+    applyHeader(hasVcu, de, ed, drift);
+    if (hyb) {
+      applySoc(socPct, low, showTgt, tgt);
+      applyRange(rngTxt, imperial, evUsable);
+      applyPhase(P);
+      applyFlow(on, sail, ice, ev, total, k0, iceOn, starting, socPct, low, speed);
+      applyKw(on, total, kwCol);
+      applyProg(progTxt);
+    }
+    if (meter) { applyMeter(on, ev, total); }
     var demFill = applyDemand(demOn, zone, dEv, dBand, evLimit, iceOn, e, vw);
-    applyGearBox(progTxt, gl, gCol, showHint, hintG, gActual);
+    if (hyb || vw === "MINIMAL" || vw === "CHARGE") { applyGearBox(gl, gCol, showHint, hintG, gActual); }
     var air = airOf(e);
 
     // ---------------- chips
     var blinkDsc = dseActing && on;
     var v = {
-      hasVcu: hasVcu, de: de, ed: ed, rl: rl, awd: awd, trl: trl, dsc: dsc, boost: boost,
+      hasVcu: hasVcu, de: de, ed: ed, drift: drift, rl: rl, awd: awd, trl: trl, dsc: dsc, boost: boost,
       tgt: tgt, band: band, op: op, fan: fan, iesStart: starting,
-      lvlAlert: !!(lvl && LEVEL_ALERT[lvl]), air: air
+      lvlAlert: !!(lvl && LEVEL_ALERT[lvl]), air: air,
+      cc: (ccKmh !== null && ccKmh >= 1) ? "SET " + Math.round(imperial ? ccKmh * KM_TO_MPH : ccKmh) : "",
+      hdcOn: hdcSt !== null && hdcSt >= 1.5,
+      hdcOff: (num(e.etk854hybrid_hdcOff) || 0) > 0.5,
+      hdc: (hdcSt === null || hdcSt < 0.5) ? "" : ((hdcSt >= 1.5 && hdcKmh !== null && hdcKmh >= 1)
+        ? "HDC " + Math.round(imperial ? hdcKmh * KM_TO_MPH : hdcKmh) : "HDC")
     };
     var chips = hasVcu ? chipsFor(vw, chipList(v, blinkDsc)) : [];
     setChip(0, chips[0] || null);
     setChip(1, chips[1] || null);
 
-    applyObc(gd, on, hasVcu);
+    if (hyb) { applyObc(gd, on, hasVcu); }
     applyBottom(e, env, imperial);
 
-    // ---------------- views: HYBRID elements always update (shared parts,
-    // toast); the others only while shown, before they become visible
-    if (vw !== "HYBRID") {
+    // ---------------- other views: only while shown, before they become visible
+    if (!hyb) {
       var x = {
         e: e, gd: gd, hasVcu: hasVcu, on: on, ice: ice, ev: ev, total: total, speed: speed, imperial: imperial,
         socPct: socPct, low: low, tgt: tgt, showTgt: showTgt, evUsable: evUsable, evAvail: evAvail, rngTxt: rngTxt,
         P: P, pk: pk, rl: rl, op: op, dsc: dsc, blinkDsc: blinkDsc, boost: boost,
         gl: gl, gCol: gCol, gActual: gActual, hintG: hintG, showHint: showHint,
-        demOn: demOn, zone: zone, demFill: demFill, kwCol: kwCol
+        demOn: demOn, zone: zone, demFill: demFill, kwCol: kwCol, chg: chg
       };
       if (vw === "EFFICIENCY") { applyEfficiency(x); }
       else if (vw === "SPORT") { applySport(x); }
+      else if (vw === "CHARGE") { applyCharge(x); }
       else { applyMinimal(x); }
     }
     setView(vw);
@@ -1120,7 +1237,9 @@
       "efPedal", "efGear", "efCons", "efConsUnit", "efDem", "efDemBg", "efDemLn", "efDemTri",
       "spDsc", "spMid", "spSpd", "spSpdUnit", "spBoostLbl", "spPip1", "spPip2", "spPip3", "spSocVal",
       "spIceBar", "spIceKw", "spEvBar", "spEvKw", "spPeakVal", "spProg", "spGear", "spHint", "spHintTri", "spHintTxt", "spKw",
-      "mnMid", "mnSoc", "mnSocVal", "mnRngLbl", "mnRng", "mnRngVal", "mnRngUnit"
+      "mnMid", "mnSoc", "mnSocVal", "mnRngLbl", "mnRng", "mnRngVal", "mnRngUnit",
+      // CHARGE view
+      "chgMid", "chgRngVal", "chgRngUnit", "chgSocVal", "chgSocBar", "chgBatFill", "chgEta", "chgKw"
     ];
     for (var i = 0; i < ids.length; i++) { $[ids[i]] = document.getElementById(ids[i]); }
     $.icEmCircle = document.querySelector("#icEm circle");
@@ -1128,6 +1247,10 @@
     $.icBatNub = document.querySelectorAll("#icBat rect")[1];
     var vl = document.querySelectorAll("#etk-cluster [data-views]");
     for (var vi = 0; vi < vl.length; vi++) { viewEls.push(vl[vi]); }
+    var al = [$.lnIceA, $.lnIceB, $.lnBat, $.lnWhl];
+    for (var ai = 0; ai < al.length; ai++) { if (al[ai]) { anim.links.push(al[ai]); } }
+    if ($.chip1) { anim.chips.push($.chip1); }
+    if ($.chip2) { anim.chips.push($.chip2); }
     buildMeter();
     ready = true;
 
@@ -1178,6 +1301,7 @@
       etk854hybrid_sailActive: 0, etk854hybrid_chargeMode: "OFF", etk854hybrid_awdMode: 0,
       etk854hybrid_trailerMode: 0, etk854hybrid_levelState: "LEVEL", etk854hybrid_dscMode: "DSC",
       etk854hybrid_tcActive: 0, etk854hybrid_fanStage: 0, etk854hybrid_dscLamp: 0, etk854hybrid_gearActual: 3,
+      etk854hybrid_sportDrift: 0,
       // trunk compressor not fitted: channels arrive as 0
       etk854hybrid_airState: 0, etk854hybrid_airPressureBar: 0, etk854hybrid_airCompressor: 0,
       etk854hybrid_airInhibit: 0, etk854hybrid_airTrailer: 0, etk854hybrid_trailerSpringCoef: 0, parkingbrake: 0
@@ -1274,6 +1398,14 @@
         E.etk854hybrid_trailerMode = 1; E.wheelspeed = 28;
         burn(15.8 + 4 * w);
         break;
+      case "drift":
+        // SPORT + DSC OFF, rear-driven: SPORT DRIFT, recuperation OFF
+        E.etk854hybrid_deMode = "SPORT"; E.etk854hybrid_sportDrift = 1; E.etk854hybrid_shiftProgram = "SPORT+";
+        E.etk854hybrid_phase = "ICE"; E.etk854hybrid_iceState = 1; E.etk854hybrid_iceEngageState = "ON";
+        E.etk854hybrid_k0ClutchRatio = 1; E.etk854hybrid_icePower = 150 + 50 * w; E.etk854hybrid_dscMode = "OFF";
+        E.etk854hybrid_regenLevel = "OFF"; E.gear = "S3"; E.gearIndex = 3; E.wheelspeed = 17;
+        burn(22 + 5 * w);
+        break;
       case "eco":
         // pedal sweep 0.25 .. 0.95 (10 s): caret through zone, plateau, band
         var tri = (t % 10) / 5;
@@ -1351,6 +1483,50 @@
         E.etk854hybrid_evPower = -16; E.etk854hybrid_chargeMode = "PARK";
         F.instMode = "lh"; F.instL100 = -1; F.instLh = 1.6 + 0.2 * w; F.instBar = F.instLh / 10;
         break;
+      case "cruise":
+      case "cruiseimp":
+        // cruise control 100 km/h (62 mph) downhill: recuperation holds ~102 km/h, SET chip
+        E.etk854hybrid_cruiseSetKmh = state === "cruiseimp" ? 100.58 : 100; E.etk854hybrid_phase = "REGEN";
+        E.etk854hybrid_evPower = -21 - 2 * w; E.gearIndex = 7; E.wheelspeed = 28.3; E.etk854hybrid_regenLevel = "OFF";
+        break;
+      case "hdc":
+      case "hdcimp":
+      case "hdcarmed":
+      case "hdcoff":
+        // offroad level, hill descent control holding 8 km/h (5 mph) downhill on recuperation
+        // (armed: standby on the flat, dim chip; off: switched off by the driver, grey "HDC OFF");
+        // DTC chip first as with the offroad presets
+        var hold = state === "hdc" || state === "hdcimp";
+        E.etk854hybrid_hdc = hold ? 2 : (state === "hdcarmed" ? 1 : 0); E.etk854hybrid_hdcSetKmh = hold ? 8 : 0;
+        E.etk854hybrid_hdcOff = state === "hdcoff" ? 1 : 0;
+        E.etk854hybrid_dscMode = "DTC"; E.etk854hybrid_phase = hold ? "REGEN" : "READY";
+        E.etk854hybrid_evPower = hold ? -6 - w : 4; E.gearIndex = 1; E.wheelspeed = 2.2;
+        break;
+      case "plug":
+      case "plugeta":
+      case "plugconn":
+      case "plugdone":
+      case "plugdrive":
+      case "plugready":
+        // parked at a charging station, ACC (READY off): 7.2 kW, 1 h 20 min to the target.
+        // plugeta: time unknown (0); plugconn: connecting (0 kW); plugdone: session over
+        // (channel 0 -> normal OFF view); plugdrive / plugready: a stale channel at speed /
+        // with READY on must not show the charging view
+        E.ignitionLevel = (state === "plugready" || state === "plugdrive") ? 2 : 1; E.gear = state === "plugdrive" ? "D" : "P";
+        E.gearIndex = state === "plugdrive" ? 3 : 0; E.wheelspeed = state === "plugdrive" ? 14 : 0;
+        E.etk854hybrid_batterySoc = 46;
+        E.etk854hybrid_extCharging = state === "plugdone" ? 0 : 1;
+        E.etk854hybrid_extChargeKw = (state === "plugconn" || state === "plugdone") ? 0 : 7.2;
+        E.etk854hybrid_extChargeEtaMin = (state === "plugeta" || state === "plugdone") ? 0 : 79.3;
+        break;
+      case "cruisedtc":
+        // SPORT (DTC) on cruise control: DTC chip first, SET left of the gear box
+        E.etk854hybrid_cruiseSetKmh = 130; E.etk854hybrid_deMode = "SPORT"; E.etk854hybrid_shiftProgram = "SPORT";
+        E.etk854hybrid_dscMode = "DTC"; E.etk854hybrid_phase = "ICE"; E.etk854hybrid_iceState = 1;
+        E.etk854hybrid_iceEngageState = "ON"; E.etk854hybrid_k0ClutchRatio = 1; E.etk854hybrid_icePower = 48 + 4 * w;
+        E.gearIndex = 8; E.wheelspeed = 36.1;
+        burn(7.4 + 0.5 * w);
+        break;
       case "imperial":
         // US units (mpg, gal, mi, psi): see startDemo
         E.etk854hybrid_phase = "HYBRID"; E.etk854hybrid_iceState = 1; E.etk854hybrid_iceEngageState = "ON";
@@ -1391,7 +1567,7 @@
     demoGearStyle = /gear=plain/.test(hash) ? "plain" : "number";
     var vm = /view=([A-Za-z]+)/.exec(hash);
     demoView = vm ? vm[1].toUpperCase() : "";
-    doSetup(state === "imperial"
+    doSetup((state === "imperial" || state === "cruiseimp" || state === "hdcimp")
       ? { uiUnitLength: "imperial", uiUnitTemperature: "f", uiUnitConsumptionRate: "imperial", uiUnitVolume: "gal", uiUnitPressure: "psi" }
       : { uiUnitLength: "metric", uiUnitTemperature: "c", uiUnitConsumptionRate: "metric", uiUnitVolume: "l", uiUnitPressure: "bar" });
     var t0 = now();

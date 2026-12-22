@@ -21,6 +21,10 @@
 //  Spring 30000 N/m (stock 26000) keeps ~1.34 Hz with the R6 + battery share;
 //  bump 5300 / rebound 8000 N/m/s (stock 4000 / 6900).
 //  Bump stops: soft pre-stop as ttSport (0.06), hard stop stock (0.08).
+//  Rebound stop $etk854_rebound_travel (0.08 = stock; the stock suspension's own
+//  hub limiter fh1-fs1 sits at 0.10, so more than 0.10 does nothing).
+//  spring_FR / spring_FL rest length is raised by etk854hybrid_selfLeveling in
+//  the offroad level (only with $etk854_offroad_lift > 0).
 // -----------------------------------------------------------------------------
 "etk854hybrid_strut_F": {
     "information":{
@@ -45,6 +49,10 @@
         ["$etk854_susp_comfort", "range", "%", "Suspension", 90, 80, 150, "Damping COMFORT", "Damper firmness in COMFORT mode, as a percentage of the base setup. 100 % = base, lower = softer.", {"stepDis":5, "subCategory":"Adaptive Suspension"}],
         ["$etk854_susp_eco", "range", "%", "Suspension", 100, 80, 150, "Damping ECO PRO", "Damper firmness in ECO PRO mode, as a percentage of the base setup. Factory setting: same as the COMFORT base.", {"stepDis":5, "subCategory":"Adaptive Suspension"}],
         ["$etk854_susp_sport", "range", "%", "Suspension", 140, 80, 150, "Damping SPORT", "Damper firmness in SPORT mode, as a percentage of the base setup. 140 % = noticeably firm, but not harsh.", {"stepDis":5, "subCategory":"Adaptive Suspension"}],
+        // same row as in etk854hybrid_spring_R: keeps maxStress resolvable with a stock rear spring
+        ["$etk854_offroad_lift", "range", "+m", "Suspension", 0.0, 0.0, 0.075, "Offroad Level Lift", "Spring preload offset on both axles for the offroad level (lowered automatically above 140 km/h, raised again below 120 km/h); the body rises about 1 mm per mm after rolling. 0 = no offroad level. Above about 0.055 it needs a longer Rebound Travel.", {"stepDis":0.005, "subCategory":"Self-Leveling"}],
+        // also declared in etk854hybrid_spring_R / etk854hybrid_shock_R; default = stock stop
+        ["$etk854_rebound_travel", "range", "+m", "Suspension", 0.08, 0.08, 0.10, "Rebound Travel", "Hard rebound stop of the spring/damper units above the design length, both axles. 0.08 = stock. A longer travel keeps the droop when the offroad level lifts the body further.", {"stepDis":0.005, "subCategory":"Self-Leveling"}],
         // Trailer mode: max(drive-mode step, this step).
         ["$etk854_susp_trailer", "range", "%", "Suspension", 115, 80, 150, "Damping Trailer Mode", "Minimum damper firmness with a trailer hitched / in trailer mode (lower limit; SPORT stays firmer).", {"stepDis":5, "subCategory":"Adaptive Suspension"}]
     ],
@@ -95,16 +103,16 @@
           {"beamSpring":"$etk854_spring_F","beamDamp":0},
           // Preload keeps the ride height independent of the spring rate:
           // 2860 N = stock spring force (0.11 m * 26000), 610 N = R6 + battery per wheel
-          ["fh4r","fs1r", {"name":"spring_FR", "precompressionRange":"$=(2860 + 610) / $etk854_spring_F + $etk854_height_F","soundFile":"event:>Vehicle>Suspension>car_modn_med_01>spring_compress_01","colorFactor":0.4,"attackFactor":35,"volumeFactor":2.0,"decayFactor":20,"noiseFactor":0.01,"pitchFactor":0.3,"maxStress":5600}],
-          ["fh4l","fs1l", {"name":"spring_FL", "precompressionRange":"$=(2860 + 610) / $etk854_spring_F + $etk854_height_F","soundFile":"event:>Vehicle>Suspension>car_modn_med_01>spring_compress_01","colorFactor":0.4,"attackFactor":35,"volumeFactor":2.0,"decayFactor":20,"noiseFactor":0.01,"pitchFactor":0.3,"maxStress":5600}],
+          ["fh4r","fs1r", {"vkTag":"spring_FR", "name":"spring_FR", "precompressionRange":"$=(2860 + 610) / $etk854_spring_F + $etk854_height_F","soundFile":"event:>Vehicle>Suspension>car_modn_med_01>spring_compress_01","colorFactor":0.4,"attackFactor":35,"volumeFactor":2.0,"decayFactor":20,"noiseFactor":0.01,"pitchFactor":0.3,"maxStress":"$=5600 + $etk854_spring_F * $etk854_offroad_lift"}],
+          ["fh4l","fs1l", {"vkTag":"spring_FL", "name":"spring_FL", "precompressionRange":"$=(2860 + 610) / $etk854_spring_F + $etk854_height_F","soundFile":"event:>Vehicle>Suspension>car_modn_med_01>spring_compress_01","colorFactor":0.4,"attackFactor":35,"volumeFactor":2.0,"decayFactor":20,"noiseFactor":0.01,"pitchFactor":0.3,"maxStress":"$=5600 + $etk854_spring_F * $etk854_offroad_lift"}],
           //--front damper (adaptive)--
           // All five damp fields must be set: adaptiveDampers.lua multiplies them
           // raw, a missing one fails only at the first mode change.
           {"beamPrecompression":1.0, "beamType":"|BOUNDED", "beamLongBound":1, "beamShortBound":1},
           {"beamSpring":0,"beamDamp":"$etk854_damp_F"},
           {"beamLimitSpring":0,"beamLimitDamp":0},
-          ["fh1r","fs1r", {"name":"shock_FR", "beamDampFast":"$=$etk854_damp_F * 0.32","beamDampRebound":"$etk854_damprebound_F","beamDampReboundFast":"$=$etk854_damprebound_F * 0.33","beamDampVelocitySplit":0.22,"dampCutoffHz":500}],
-          ["fh1l","fs1l", {"name":"shock_FL", "beamDampFast":"$=$etk854_damp_F * 0.32","beamDampRebound":"$etk854_damprebound_F","beamDampReboundFast":"$=$etk854_damprebound_F * 0.33","beamDampVelocitySplit":0.22,"dampCutoffHz":500}],
+          ["fh1r","fs1r", {"vkTag":"damper_FR", "name":"shock_FR", "beamDampFast":"$=$etk854_damp_F * 0.32","beamDampRebound":"$etk854_damprebound_F","beamDampReboundFast":"$=$etk854_damprebound_F * 0.33","beamDampVelocitySplit":0.22,"dampCutoffHz":500}],
+          ["fh1l","fs1l", {"vkTag":"damper_FL", "name":"shock_FL", "beamDampFast":"$=$etk854_damp_F * 0.32","beamDampRebound":"$etk854_damprebound_F","beamDampReboundFast":"$=$etk854_damprebound_F * 0.33","beamDampVelocitySplit":0.22,"dampCutoffHz":500}],
           //--soft pre-stop--
           {"beamSpring":0,"beamDamp":0},
           {"beamLimitSpring":51000,"beamLimitDamp":1000},
@@ -113,8 +121,8 @@
           //--hard stop--
           {"beamSpring":0,"beamDamp":0},
           {"beamLimitSpring":251000,"beamLimitDamp":10000},
-          ["fh4r","fs1r", {"longBoundRange":0.08,"shortBoundRange":0.08,"boundZone":0.05,"beamLimitDampRebound":0,"dampCutoffHz":500}],
-          ["fh4l","fs1l", {"longBoundRange":0.08,"shortBoundRange":0.08,"boundZone":0.05,"beamLimitDampRebound":0,"dampCutoffHz":500}],
+          ["fh4r","fs1r", {"longBoundRange":"$etk854_rebound_travel","shortBoundRange":0.08,"boundZone":0.05,"beamLimitDampRebound":0,"dampCutoffHz":500}],
+          ["fh4l","fs1l", {"longBoundRange":"$etk854_rebound_travel","shortBoundRange":0.08,"boundZone":0.05,"beamLimitDampRebound":0,"dampCutoffHz":500}],
           {"beamPrecompression":1, "beamType":"|NORMAL", "beamLongBound":1.0, "beamShortBound":1.0}
     ]
 },
@@ -133,6 +141,8 @@
 //  pre-stop (35 mm). ~7.5 kg per mm at 37000 N/m; maxRaise 0.055 m (~250 kg)
 //  stays well below beamDeform. Leveling never lifts above the base level
 //  (+ trailer lift), so the rebound stop sees no more load than unladen.
+//  Offroad level ($etk854_offroad_lift > 0): the same controller adds the lift
+//  to the rear target and writes it open-loop to spring_FR / spring_FL.
 //  No beamPrecompressionTime on these beams: beamstate.update would overwrite
 //  the ratio during its ramp.
 // -----------------------------------------------------------------------------
@@ -156,7 +166,10 @@
         ["$etk854_level_enable", "range", "", "Suspension", 1, 0, 1, "Rear Self-Leveling", "1 = automatic rear height compensation (works like a rear air spring), 0 = off (static spring preload).", {"stepDis":1, "subCategory":"Self-Leveling"}],
         ["$etk854_level_maxRaise", "range", "+m", "Suspension", 0.055, 0.0, 0.060, "Max. Leveling Lift", "Maximum lift above the base preload. 0.055 m fully compensates about 250-270 kg of load in the trunk (measured: 250 kg needs ~51 mm because the soft bump stop carries part of the load).", {"stepDis":0.005, "subCategory":"Self-Leveling"}],
         ["$etk854_level_trailerLift", "range", "+m", "Suspension", 0.0, 0.0, 0.020, "Trailer Mode Lift", "Additional rear lift in trailer mode above the normal level. Default: 0 (compensation only).", {"stepDis":0.005, "subCategory":"Self-Leveling"}],
-        ["$etk854_level_rate", "range", "mm/s", "Suspension", 4, 1, 10, "Leveling Rate at Standstill", "Lift rate while stationary. Fixed at 1 mm/s while driving.", {"stepDis":0.5, "subCategory":"Self-Leveling"}]
+        ["$etk854_level_rate", "range", "mm/s", "Suspension", 4, 1, 10, "Leveling Rate at Standstill", "Lift rate while stationary. Fixed at 1 mm/s while driving.", {"stepDis":0.5, "subCategory":"Self-Leveling"}],
+        // also declared in etk854hybrid_strut_F (front maxStress, stock rear spring)
+        ["$etk854_offroad_lift", "range", "+m", "Suspension", 0.0, 0.0, 0.075, "Offroad Level Lift", "Spring preload offset on both axles for the offroad level (lowered automatically above 140 km/h, raised again below 120 km/h); the body rises about 1 mm per mm after rolling. 0 = no offroad level. Above about 0.055 it needs a longer Rebound Travel.", {"stepDis":0.005, "subCategory":"Self-Leveling"}],
+        ["$etk854_rebound_travel", "range", "+m", "Suspension", 0.08, 0.08, 0.10, "Rebound Travel", "Hard rebound stop of the spring/damper units above the design length, both axles. 0.08 = stock. A longer travel keeps the droop when the offroad level lifts the body further.", {"stepDis":0.005, "subCategory":"Self-Leveling"}]
     ],
 
     "controller": [
@@ -171,6 +184,11 @@
             "springRate": "$etk854_spring_R",
             "maxRaise": "$etk854_level_maxRaise",
             "trailerLift": "$etk854_level_trailerLift",
+            "offroadLift": "$etk854_offroad_lift",
+            // rebound reserve clamp of the offroad lift
+            "heightF": "$etk854_height_F",
+            "heightR": "$etk854_height_R",
+            "reboundTravel": "$etk854_rebound_travel",
             // mm/s (rateDriving: m/s)
             "rateStandstillMmps": "$etk854_level_rate",
             "rateDriving": 0.001,
@@ -185,8 +203,8 @@
           {"beamDeform":15000,"beamStrength":150000},
           {"beamSpring":"$etk854_spring_R","beamDamp":0},
           // 3993 N = stock spring force (0.121 m * 33000), 515 N = battery per wheel
-          ["rh1r","r1rr", {"name":"spring_RR", "precompressionRange":"$=(3993 + 515) / $etk854_spring_R + $etk854_height_R","soundFile":"event:>Vehicle>Suspension>car_modn_med_01>spring_compress_01","colorFactor":0.4,"attackFactor":35,"volumeFactor":1.9,"decayFactor":20,"noiseFactor":0.01,"pitchFactor":0.3,"maxStress":"$=5600 + $etk854_spring_R * $etk854_level_maxRaise"}],
-          ["rh1l","r1ll", {"name":"spring_RL", "precompressionRange":"$=(3993 + 515) / $etk854_spring_R + $etk854_height_R","soundFile":"event:>Vehicle>Suspension>car_modn_med_01>spring_compress_01","colorFactor":0.4,"attackFactor":35,"volumeFactor":1.9,"decayFactor":20,"noiseFactor":0.01,"pitchFactor":0.3,"maxStress":"$=5600 + $etk854_spring_R * $etk854_level_maxRaise"}],
+          ["rh1r","r1rr", {"vkTag":"spring_RR", "name":"spring_RR", "precompressionRange":"$=(3993 + 515) / $etk854_spring_R + $etk854_height_R","soundFile":"event:>Vehicle>Suspension>car_modn_med_01>spring_compress_01","colorFactor":0.4,"attackFactor":35,"volumeFactor":1.9,"decayFactor":20,"noiseFactor":0.01,"pitchFactor":0.3,"maxStress":"$=5600 + $etk854_spring_R * ($etk854_level_maxRaise + $etk854_offroad_lift)"}],
+          ["rh1l","r1ll", {"vkTag":"spring_RL", "name":"spring_RL", "precompressionRange":"$=(3993 + 515) / $etk854_spring_R + $etk854_height_R","soundFile":"event:>Vehicle>Suspension>car_modn_med_01>spring_compress_01","colorFactor":0.4,"attackFactor":35,"volumeFactor":1.9,"decayFactor":20,"noiseFactor":0.01,"pitchFactor":0.3,"maxStress":"$=5600 + $etk854_spring_R * ($etk854_level_maxRaise + $etk854_offroad_lift)"}],
           {"beamPrecompression":1, "beamType":"|NORMAL", "beamLongBound":1.0, "beamShortBound":1.0}
     ]
 },
@@ -196,7 +214,9 @@
 //  Bump 5000 / rebound 7700 N/m/s (stock 4000 / 6800): a smaller increase than
 //  the front, and the ladder rebound follows only 0.70 of the bump change (front
 //  0.85) - a rear damped harder than the front lets go on lift-off.
-//  Rebound travel stays stock: more droop keeps the inside rear wheel down.
+//  Rebound travel stays stock (0.08) unless $etk854_rebound_travel raises it for
+//  the offroad level (stock hub limiter rh1-r1rr at 0.11): more droop keeps the
+//  inside rear wheel down.
 // -----------------------------------------------------------------------------
 "etk854hybrid_shock_R": {
     "information":{
@@ -214,7 +234,8 @@
     "variables": [
         ["name", "type", "unit", "category", "default", "min", "max", "title", "description"],
         ["$etk854_damp_R", "range", "N/m/s", "Suspension", 5000, 3500, 9000, "Rear Bump Damping (Base)", "Damper rate in compression at the COMFORT baseline (= 100 %). Stock: 4000, ttSport: 6000.", {"stepDis":100, "subCategory":"Rear"}],
-        ["$etk854_damprebound_R", "range", "N/m/s", "Suspension", 7700, 5000, 11000, "Rear Rebound Damping (Base)", "Damper rate in extension at the COMFORT baseline (= 100 %). Stock: 6800, ttSport: 8500. Too much rear rebound makes the rear snappy when accelerating out of a corner.", {"stepDis":100, "subCategory":"Rear"}]
+        ["$etk854_damprebound_R", "range", "N/m/s", "Suspension", 7700, 5000, 11000, "Rear Rebound Damping (Base)", "Damper rate in extension at the COMFORT baseline (= 100 %). Stock: 6800, ttSport: 8500. Too much rear rebound makes the rear snappy when accelerating out of a corner.", {"stepDis":100, "subCategory":"Rear"}],
+        ["$etk854_rebound_travel", "range", "+m", "Suspension", 0.08, 0.08, 0.10, "Rebound Travel", "Hard rebound stop of the spring/damper units above the design length, both axles. 0.08 = stock. A longer travel keeps the droop when the offroad level lifts the body further.", {"stepDis":0.005, "subCategory":"Self-Leveling"}]
     ],
 
     "controller": [
@@ -250,8 +271,8 @@
           {"beamDeform":15000,"beamStrength":150000},
           {"beamLimitSpring":0,"beamLimitDamp":0},
           {"beamSpring":0,"beamDamp":"$etk854_damp_R"},
-          ["rh1r","r1rr", {"name":"shock_RR", "beamDampFast":"$=$etk854_damp_R * 0.33","beamDampRebound":"$etk854_damprebound_R","beamDampReboundFast":"$=$etk854_damprebound_R * 0.335","beamDampVelocitySplit":0.22,"dampCutoffHz":500}],
-          ["rh1l","r1ll", {"name":"shock_RL", "beamDampFast":"$=$etk854_damp_R * 0.33","beamDampRebound":"$etk854_damprebound_R","beamDampReboundFast":"$=$etk854_damprebound_R * 0.335","beamDampVelocitySplit":0.22,"dampCutoffHz":500}],
+          ["rh1r","r1rr", {"vkTag":"damper_RR", "name":"shock_RR", "beamDampFast":"$=$etk854_damp_R * 0.33","beamDampRebound":"$etk854_damprebound_R","beamDampReboundFast":"$=$etk854_damprebound_R * 0.335","beamDampVelocitySplit":0.22,"dampCutoffHz":500}],
+          ["rh1l","r1ll", {"vkTag":"damper_RL", "name":"shock_RL", "beamDampFast":"$=$etk854_damp_R * 0.33","beamDampRebound":"$etk854_damprebound_R","beamDampReboundFast":"$=$etk854_damprebound_R * 0.335","beamDampVelocitySplit":0.22,"dampCutoffHz":500}],
           //--soft pre-stop--
           {"beamSpring":0,"beamDamp":0},
           {"beamLimitSpring":61000,"beamLimitDamp":1000},
@@ -260,8 +281,8 @@
           //--hard stop--
           {"beamSpring":0,"beamDamp":0},
           {"beamLimitSpring":251000,"beamLimitDamp":10000},
-          ["rh1r","r1rr", {"longBoundRange":0.08,"shortBoundRange":0.08,"boundZone":0.05,"beamLimitDampRebound":0,"dampCutoffHz":500}],
-          ["rh1l","r1ll", {"longBoundRange":0.08,"shortBoundRange":0.08,"boundZone":0.05,"beamLimitDampRebound":0,"dampCutoffHz":500}],
+          ["rh1r","r1rr", {"longBoundRange":"$etk854_rebound_travel","shortBoundRange":0.08,"boundZone":0.05,"beamLimitDampRebound":0,"dampCutoffHz":500}],
+          ["rh1l","r1ll", {"longBoundRange":"$etk854_rebound_travel","shortBoundRange":0.08,"boundZone":0.05,"beamLimitDampRebound":0,"dampCutoffHz":500}],
           {"beamPrecompression":1, "beamType":"|NORMAL", "beamLongBound":1.0, "beamShortBound":1.0}
     ]
 },
@@ -307,7 +328,7 @@
     "torsionbars": [
         ["id1:", "id2:", "id3:", "id4:"],
         {"spring":"$=$etk854_arb_F*0.321*0.321", "damp":10, "deform":10000, "strength":9999999},
-        ["arbfr", "fx1r", "fx1l", "arbfl"]
+        ["arbfr", "fx1r", "fx1l", "arbfl", {"vkTag":"arb_F"}]
     ],
 
     "beams": [
@@ -315,8 +336,8 @@
           {"beamPrecompression":1, "beamType":"|NORMAL", "beamLongBound":1, "beamShortBound":1},
           {"beamSpring":2501000,"beamDamp":100},
           {"beamDeform":15000,"beamStrength":350000},
-          ["arbfr","fh4r"],
-          ["arbfl","fh4l"],
+          ["arbfr","fh4r", {"vkTag":"arb_link_FR"}],
+          ["arbfl","fh4l", {"vkTag":"arb_link_FL"}],
           ["arbfr","fx1r"],
           ["arbfl","fx1l"],
           ["arbfr","fx1l"],
@@ -367,7 +388,7 @@
     "torsionbars": [
         ["id1:", "id2:", "id3:", "id4:"],
         {"spring":"$=$etk854_arb_R*0.206*0.206", "damp":10, "deform":5000, "strength":9999999},
-        ["arbrr", "rx4r", "rx4l", "arbrl"]
+        ["arbrr", "rx4r", "rx4l", "arbrl", {"vkTag":"arb_R"}]
     ],
 
     "beams": [
@@ -375,8 +396,8 @@
           {"beamPrecompression":1, "beamType":"|NORMAL", "beamLongBound":1, "beamShortBound":1},
           {"beamSpring":2501000,"beamDamp":100},
           {"beamDeform":15000,"beamStrength":350000},
-          ["arbrr","rh1r"],
-          ["arbrl","rh1l"],
+          ["arbrr","rh1r", {"vkTag":"arb_link_RR"}],
+          ["arbrl","rh1l", {"vkTag":"arb_link_RL"}],
           ["arbrr","rx4r"],
           ["arbrl","rx4l"],
           ["arbrr","rx4l"],
@@ -436,11 +457,11 @@
           ["id1:","id2:"],
           {"beamPrecompression":1.0, "beamType":"|NORMAL", "beamLongBound":1, "beamShortBound":1},
           {"beamSpring":10001000,"beamDamp":1500,"beamDeform":65000,"beamStrength":275000},
-          ["fh6r","fh6l", {"dampCutoffHz":500,"deformGroup":"steeringF", "deformationTriggerRatio":0.005}],
+          ["fh6r","fh6l", {"vkTag":"steer_rack_F", "dampCutoffHz":500,"deformGroup":"steeringF", "deformationTriggerRatio":0.005}],
           //toe out
           {"beamSpring":22001000,"beamDamp":150,"beamDeform":55000,"beamStrength":275000},
-          ["fh3r","fh6r", {"beamPrecompression":"$=$toe_FR+$steer_center_F","beamPrecompressionTime":0.5, "deformGroup":"steeringF", "deformationTriggerRatio":0.01}],
-          ["fh3l","fh6l", {"beamPrecompression":"$=$toe_FR-$steer_center_F","beamPrecompressionTime":0.5, "deformGroup":"steeringF", "deformationTriggerRatio":0.01}],
+          ["fh3r","fh6r", {"vkTag":"steer_link_FR", "beamPrecompression":"$=$toe_FR+$steer_center_F","beamPrecompressionTime":0.5, "deformGroup":"steeringF", "deformationTriggerRatio":0.01}],
+          ["fh3l","fh6l", {"vkTag":"steer_link_FL", "beamPrecompression":"$=$toe_FR-$steer_center_F","beamPrecompressionTime":0.5, "deformGroup":"steeringF", "deformationTriggerRatio":0.01}],
           {"deformLimitExpansion":""},
           //steering damper
           {"beamPrecompression":1.0, "beamType":"|BOUNDED", "beamLongBound":1.0, "beamShortBound":1.0},

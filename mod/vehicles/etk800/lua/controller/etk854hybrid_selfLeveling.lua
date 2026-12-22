@@ -20,12 +20,25 @@
 -- Trailer: coupler events on our hitch nodes (not tailgate / trunk couplers)
 -- from foreign objects, plus a reconcile poll (a reset clears
 -- beamstate.attachedCouplers silently).
+-- Offroad level (offroadLift > 0 only): driver-armed lift of both axles. One
+-- ramped command offCmd: front = open-loop preload offset on spring_FR /
+-- spring_FL (same absolute ratio write), rear = part of the leveling target
+-- plus the same step fed forward into offset and filter (axles move together,
+-- the loop only corrects the residual). Lowered above offroadOffSpeed, raised
+-- again below offroadOnSpeed; frozen with the leveling (calib, FAULT, LC hold).
 --
 -- Publishes (adaptiveSusp writes trailerMode / levelState only without us):
 --   etk854hybrid_trailerMode (0/1), _trailerAttached (0/1),
 --   _levelState OFF|CALIB|LEVEL|RAISE|LOWER|HOLD|MAX|FAULT,
 --   _levelOffsetMm (lift), _levelErrorMm (+ = too low, after the stop latch),
---   _levelLoadKg (extra rear axle load), _trailerMassKg (0 = unknown)
+--   _levelLoadKg (extra rear axle load), _trailerMassKg (0 = unknown),
+--   _offroad OFF|RAISING|ON|LOWERING|SPEED|FAULT and _offroadLiftMm (nil
+--   without the offroad feature)
+--
+-- Software fault (a Lua error in updateGFX, a coupler hook or reset; see
+-- faultSafeState): same safe state as a damaged spring - no more rest-length
+-- writes, so both axles hold their current preload; levelState FAULT, offroad
+-- level disarmed and published as FAULT.
 
 local M = {}
 
@@ -51,6 +64,25 @@ local CFG = {
   -- below beamDeform
   maxRaise = 0.055,
   trailerLift = 0.0,
+  -- offroad level [m], 0 = feature absent; front springs get the same offset
+  offroadLift = 0.0,
+  frontSpringBeamNames = {"spring_FR", "spring_FL"},
+  offroadRateStand = 0.004, -- m/s
+  offroadRateDrive = 0.003,
+  offroadOnSpeed = 120 / 3.6,  -- m/s, raise again below
+  offroadOffSpeed = 140 / 3.6, -- m/s, lower above
+  -- rear spring length change per rest-length offset and body lift per mm, both
+  -- measured in game after rolling (2026-11-17, 75 mm: body 74-80 mm, rear spring
+  -- 84 mm); at a standstill right after a raise the tyres still hold the
+  -- suspension lower (~0.8), which the offset floor (offCmd) tolerates
+  offroadLenR = 1.0,
+  offroadBodyRatio = 1.0, -- published body lift per mm offset
+  offroadSettleS = 2.0, -- s of rolling after a lift change before the loop may raise
+  reboundTravel = 0.08, -- hard rebound stop above the jbeam length, both axles ($etk854_rebound_travel)
+  -- clamp model reserve = travel - lift - height var; it ignores the static
+  -- compression (measured 36.7 mm front / 16 mm rear), so the real droop is
+  -- ~20 mm (rear) / ~40 mm (front) larger
+  offroadMinDroop = 0.035,
   rateStandstill = 0.004, -- m/s (30 mm in ~8-10 s)
   rateDriving = 0.001,
   -- Loop Ki/(s(1+tau s)): tau*ki ~0.25 -> zeta ~1. Never raise ki without lowering tau.
@@ -118,7 +150,17 @@ local S = {
   trailerObjId = nil,
   lastTrailerObjId = nil, -- survives reset: same trailer keeps the pin
   trailerMode = false,
-  lift = 0, -- trailer-mode lift in the target [m], not counted as load
+  lift = 0, -- trailer-mode + offroad lift in the target [m], not counted as load
+  liftOff = 0, -- the same as rest-length offset
+  front = {}, -- front springs {cid, refLen, name}, offroad only
+  offOk = false,     -- offroad feature present
+  offArmed = false,  -- driver switch
+  offSlow = true,    -- speed gate (hysteresis)
+  offCmd = 0,        -- ramped offroad lift [m], both axles
+  offFF = 0,         -- rear feed-forward step pending for levelStep
+  offSettleT = 0,    -- rolling time still needed after a lift change
+  frontApplied = 0,
+  offState = "OFF",
   trailerMassKg = 0,
   massQueryT = nil,
   qaNodes = {}, -- {cid, baseMass}
@@ -164,6 +206,14 @@ local function setSpringRatios(offset)
     obj:setPrecompressionRatio(sp.cid, (sp.refLen + offset) / sp.refLen)
   end
   S.applied = offset
+end
+
+local function setFrontRatios(offset)
+  for i = 1, #S.front do
+    local sp = S.front[i]
+    obj:setPrecompressionRatio(sp.cid, (sp.refLen + offset) / sp.refLen)
+  end
+  S.frontApplied = offset
 end
 
 local function applyQaMass()
@@ -265,15 +315,17 @@ end
 -- Broken or deformed spring -> freeze: a rest-ratio write would erase the
 -- crash deformation.
 local function checkFault()
-  for i = 1, S.springCount do
-    local cid = S.springs[i].cid
+  local nRear = S.springCount
+  for i = 1, nRear + #S.front do
+    local sp = i <= nRear and S.springs[i] or S.front[i - nRear]
+    local cid = sp.cid
     local broken = obj:beamIsBroken(cid)
     local deform = obj:getBeamDeformation(cid)
     if broken or (type(deform) == "number" and deform > CFG.deformEps) then
       S.state = "FAULT"
       S.adjusting = false
       message("Self-leveling: fault (spring damaged) - leveling stopped")
-      log("W", "etk854hybrid_selfLeveling", string.format("FAULT on %s: broken=%s deformation=%s", S.springs[i].name, tostring(broken), tostring(deform)))
+      log("W", "etk854hybrid_selfLeveling", string.format("FAULT on %s: broken=%s deformation=%s", sp.name, tostring(broken), tostring(deform)))
       return
     end
   end
@@ -282,7 +334,7 @@ end
 -- Axle load = 2 sides * k * dx * motion ratio, dx = offset (minus the
 -- trailer-mode lift) + remaining positive error.
 local function loadKg()
-  return 2 * CFG.springRate * CFG.loadMotionRatio * (max(0, S.offset - S.lift) + max(0, S.ctlErr)) / 9.81
+  return 2 * CFG.springRate * CFG.loadMotionRatio * (max(0, S.offset - S.liftOff) + max(0, S.ctlErr)) / 9.81
 end
 
 local function publish()
@@ -290,10 +342,15 @@ local function publish()
   ev.etk854hybrid_trailerMode = S.trailerMode and 1 or 0
   ev.etk854hybrid_trailerAttached = S.trailerAttached and 1 or 0
   ev.etk854hybrid_levelState = S.state
-  ev.etk854hybrid_levelOffsetMm = S.offset * 1000
+  -- load-compensation lift only (the offroad lift is shown separately)
+  ev.etk854hybrid_levelOffsetMm = max(0, S.offset - S.offCmd) * 1000
   ev.etk854hybrid_levelErrorMm = S.ctlErr * 1000
   ev.etk854hybrid_levelLoadKg = loadKg()
   ev.etk854hybrid_trailerMassKg = S.trailerMassKg
+  if S.offOk then
+    ev.etk854hybrid_offroad = S.offState
+    ev.etk854hybrid_offroadLiftMm = S.offCmd * CFG.offroadBodyRatio * 1000
+  end
 end
 
 -- Target = settled UNLADEN spring length, learned once per vehicle load and
@@ -337,30 +394,71 @@ local function updateCalibration(dt, spd, h)
   end
 end
 
+-- Offroad command ramp + front write; the rear step goes to levelStep (offFF).
+local function offroadStep(dt, standstill, spd)
+  if S.offSlow and spd > CFG.offroadOffSpeed then
+    S.offSlow = false
+    if S.offArmed and S.offCmd > 0 then message("Offroad level lowered - speed") end
+  elseif not S.offSlow and spd < CFG.offroadOnSpeed then
+    S.offSlow = true
+    if S.offArmed then message("Offroad level raising") end
+  end
+  local goal = (S.offArmed and S.offSlow) and CFG.offroadLift or 0
+  local lim = (standstill and CFG.offroadRateStand or CFG.offroadRateDrive) * dt
+  local c = S.offCmd + max(-lim, min(lim, goal - S.offCmd))
+  S.offFF = S.offFF + (c - S.offCmd)
+  if c ~= S.offCmd then S.offSettleT = CFG.offroadSettleS end
+  S.offCmd = c
+  if not S.offArmed then
+    S.offState = c > 0 and "LOWERING" or "OFF"
+  elseif not S.offSlow then
+    S.offState = "SPEED"
+  else
+    S.offState = c < goal and "RAISING" or "ON"
+  end
+  if abs(c - S.frontApplied) > CFG.applyEpsilon or (c == 0 and S.frontApplied ~= 0) then
+    setFrontRatios(c)
+  end
+end
+
 local function levelStep(dt, standstill)
-  local lift = S.trailerMode and CFG.trailerLift or 0
+  local trl = S.trailerMode and CFG.trailerLift or 0
+  -- target (spring length) and rest-length offset (limit, load estimate) of the lift
+  local lift = trl + S.offCmd * CFG.offroadLenR
   S.lift = lift
+  S.liftOff = trl + S.offCmd
+  if S.offFF ~= 0 then
+    -- commanded offroad step: offset and filter follow at once, the error stays
+    local o = max(0, min(CFG.maxRaise + S.liftOff, S.offset + S.offFF))
+    S.hF = S.hF + (o - S.offset) * CFG.offroadLenR
+    S.offset = o
+    S.offFF = 0
+  end
   local err = S.target + lift - S.hF
   S.lastErr = err
   -- Stop wind-up: braked to rest, tyre / brake pre-tension holds the rear
   -- 10-15 mm low without load until it rolls again. So the deviation on
   -- coming to rest is latched and only the change from there is levelled;
-  -- driving clears it. If the wind-up relaxes (no lift applied), the latch
+  -- driving clears it. If the wind-up relaxes (no load lift applied), the latch
   -- follows down, never below 0.
   local errCtl = err
   if standstill then
     if S.moved and S.stopErr == nil and S.quietTimer >= CFG.quietTime then S.stopErr = max(0, err) end
     if S.stopErr then
-      if S.offset <= CFG.applyEpsilon and err < S.stopErr then S.stopErr = max(0, err) end
+      if S.offset - S.offCmd <= CFG.applyEpsilon and err < S.stopErr then S.stopErr = max(0, err) end
       errCtl = err - S.stopErr
     end
   else
     S.stopErr = nil
     S.moved = true
   end
+  -- after an offroad lift change the tyres hold the suspension low until the
+  -- car has rolled: no raise (and no load) from that error meanwhile
+  if not standstill then S.offSettleT = max(0, S.offSettleT - dt) end
+  if S.offSettleT > 0 and errCtl > 0 then errCtl = 0 end
   S.ctlErr = errCtl
   err = errCtl
-  local limit = CFG.maxRaise + lift
+  local limit = CFG.maxRaise + S.liftOff
 
   local ki, rate, dbIn, dbOut
   if standstill then
@@ -376,15 +474,15 @@ local function levelStep(dt, standstill)
     local aerr = abs(err)
     if not S.adjusting and aerr > dbIn then
       S.adjusting = true
-    elseif S.adjusting and aerr < dbOut and not (err < -CFG.bleedErr and S.offset > 0) then
+    elseif S.adjusting and aerr < dbOut and not (err < -CFG.bleedErr and S.offset > S.offCmd) then
       S.adjusting = false
     end
     if S.adjusting then
       local step = ki * err * dt
       local lim = rate * dt
       step = max(-lim, min(lim, step))
-      -- never below the unladen level
-      local o = max(0, min(limit, S.offset + step))
+      -- never below the unladen level (+ offroad lift)
+      local o = max(S.offCmd, min(limit, S.offset + step))
       d = o - S.offset
       S.offset = o
     end
@@ -470,12 +568,20 @@ local function updateGFX(dt)
   if S.state == "FAULT" then
     S.lastErr = (S.target or S.targetDesign) - S.hF
     S.ctlErr = S.lastErr
+    if S.offOk then
+      S.offArmed = false
+      S.offState = "FAULT"
+    end
   elseif lcHold then
     -- frozen: keep the offset, no calibration sample
     if S.calibDone then S.state = "HOLD" end
   else
     if not S.calibLearned then updateCalibration(dt, spd, h) end
-    if S.calibDone then levelStep(dt, standstill) end
+    if S.calibDone then
+      -- body speed: spinning wheels in mud must not trip the gate
+      if S.offOk then offroadStep(dt, standstill, min(spd, abs(electrics.values.airspeed or spd))) end
+      levelStep(dt, standstill)
+    end
   end
   publish()
 end
@@ -511,8 +617,15 @@ local function clearRuntimeState()
   S.trailerAttached = false
   S.trailerObjId = nil -- lastTrailerObjId not touched: the pin survives a reset
   S.lift = 0
+  S.liftOff = 0
   S.trailerMassKg = 0
   S.massQueryT = nil
+  S.offSlow = true
+  S.offCmd = 0
+  S.offFF = 0
+  S.offSettleT = 0
+  S.frontApplied = 0
+  S.offState = "OFF"
 end
 
 local function findSprings(names)
@@ -554,6 +667,16 @@ local function init(jbeamData)
   CFG.loadMotionRatio = tonumber(jbeamData.loadMotionRatio) or CFG.loadMotionRatio
   CFG.maxRaise = max(0, tonumber(jbeamData.maxRaise) or CFG.maxRaise)
   CFG.trailerLift = max(0, tonumber(jbeamData.trailerLift) or CFG.trailerLift)
+  CFG.offroadLift = max(0, tonumber(jbeamData.offroadLift) or CFG.offroadLift)
+  CFG.reboundTravel = max(0.08, tonumber(jbeamData.reboundTravel) or 0.08)
+  -- keep >= offroadMinDroop of the rebound travel on the higher axle
+  local hMax = max(tonumber(jbeamData.heightF) or 0, (tonumber(jbeamData.heightR) or 0) + CFG.trailerLift)
+  local liftMax = max(0, CFG.reboundTravel - CFG.offroadMinDroop - hMax)
+  if CFG.offroadLift > liftMax + 1e-6 then
+    log("W", "etk854hybrid_selfLeveling", string.format("offroad lift %.0f mm clamped to %.0f mm (rebound travel %.0f mm)",
+      CFG.offroadLift * 1000, liftMax * 1000, CFG.reboundTravel * 1000))
+    CFG.offroadLift = liftMax
+  end
   local rateMm = tonumber(jbeamData.rateStandstillMmps)
   CFG.rateStandstill = rateMm and rateMm / 1000 or (tonumber(jbeamData.rateStandstill) or CFG.rateStandstill)
   CFG.rateDriving = tonumber(jbeamData.rateDriving) or CFG.rateDriving
@@ -590,6 +713,7 @@ local function init(jbeamData)
   S.manualTrailer = nil
   S.lastTrailerObjId = nil
   S.trailerMode = false
+  S.offArmed = false
   S.qaMassKg = 0
 
   -- Own hitch nodes from v.data.nodes (independent of beamstate init order);
@@ -639,16 +763,30 @@ local function init(jbeamData)
   else
     log("W", "etk854hybrid_selfLeveling", "selfLeveling: spring beams not found -> OFF")
   end
+  S.front = {}
+  S.offOk = false
+  if CFG.offroadLift > 0 and S.state ~= "OFF" then
+    local fr = findSprings(CFG.frontSpringBeamNames)
+    if fr and #fr == 2 then
+      S.front = fr
+      S.offOk = true
+      log("I", "etk854hybrid_selfLeveling", string.format("offroad level %.0f mm, front ref=%.4f/%.4f",
+        CFG.offroadLift * 1000, fr[1].refLen, fr[2].refLen))
+    else
+      log("W", "etk854hybrid_selfLeveling", "offroad level: front springs not found -> feature off")
+    end
+  end
   publish()
 end
 
 -- After the physics reset; whether it restores the precompression ratio is
--- unverified, so ratio 1 is written explicitly. Learned target and driver
--- pin survive.
+-- unverified, so ratio 1 is written explicitly. Learned target, driver pin
+-- and the offroad selection survive (the lift ramps up again from 0).
 local function reset(jbeamData)
   -- also clears FAULT: the reset repairs the beams
   if S.springCount == 2 and S.state ~= "OFF" then
     setSpringRatios(0)
+    if S.offOk then setFrontRatios(0) end
     if S.calibDone then
       S.state = "LEVEL"
     else
@@ -658,6 +796,7 @@ local function reset(jbeamData)
     end
   end
   clearRuntimeState()
+  if S.offArmed then S.offState = "RAISING" end
   if S.manualTrailer ~= nil then
     S.trailerMode = S.manualTrailer
   else
@@ -668,6 +807,30 @@ local function reset(jbeamData)
   end
   publish()
 end
+
+-- Fault containment of the engine-called hooks (etk854hybrid_util.faultGuard).
+-- Safe state = the FAULT state of a damaged spring: the loop stops and nothing
+-- writes a rest length any more (current preload held on both axles, the
+-- published lift / offset stay true), levelState FAULT; the offroad level is
+-- disarmed and published as FAULT, so diff lock and centre coupling leave
+-- their offroad presets. Trailer mode / attached keep their last values
+-- (coupler detection is off); the manual trailer switch still works, see
+-- setTrailerMode. With the leveling OFF (no springs found) the state stays OFF.
+-- A vehicle reset re-arms the controller.
+local function faultSafeState()
+  if S.state == "OFF" then return end
+  S.state = "FAULT"
+  S.adjusting = false
+  local ev = electrics.values
+  ev.etk854hybrid_levelState = "FAULT"
+  if S.offOk then
+    S.offArmed = false
+    S.offState = "FAULT"
+    ev.etk854hybrid_offroad = "FAULT"
+  end
+end
+
+local FG = require("controller/etk854hybrid/etk854hybrid_util").faultGuard("etk854hybrid_selfLeveling", faultSafeState)
 
 -- ---------------------------------------------------------------------------
 -- Public API (etk854hybrid_adaptiveSusp delegates here)
@@ -681,15 +844,47 @@ local function setTrailerMode(b)
     S.manualTrailer = b and true or false
   end
   evalTrailerMode()
+  -- software fault: updateGFX no longer publishes
+  if FG.fault then electrics.values.etk854hybrid_trailerMode = S.trailerMode and 1 or 0 end
 end
 
 local function toggleTrailerMode()
   S.manualTrailer = not S.trailerMode
   evalTrailerMode()
+  if FG.fault then electrics.values.etk854hybrid_trailerMode = S.trailerMode and 1 or 0 end
 end
 
 local function getTrailerMode()
   return S.trailerMode
+end
+
+-- Offroad level: armed by the driver, effective below offroadOnSpeed.
+local function setOffroad(b)
+  if not S.offOk then return end
+  if S.state == "FAULT" then
+    message("Offroad level unavailable - suspension fault")
+    return
+  end
+  b = b and true or false
+  if b == S.offArmed then return end
+  S.offArmed = b
+  -- shown at once, also before calibration ends (offroadStep starts after it)
+  if b then
+    S.offState = S.offSlow and "RAISING" or "SPEED"
+  else
+    S.offState = S.offCmd > 0 and "LOWERING" or "OFF"
+  end
+  local okU, unit = pcall(function() return settings.getValue("uiUnitLength") end)
+  local below = (okU and unit == "imperial") and "75 mph" or "120 km/h"
+  message(b and (S.offSlow and "Offroad level ON" or ("Offroad level ON - raises below " .. below)) or "Offroad level OFF")
+end
+
+local function toggleOffroad()
+  setOffroad(not S.offArmed)
+end
+
+local function getOffroad()
+  return S.offArmed
 end
 
 local function getLevelState()
@@ -709,6 +904,8 @@ local function getLevelInfo()
   i.trailerMassKg = S.trailerMassKg
   i.manualTrailer = S.manualTrailer
   i.targetMm = S.target and S.target * 1000 or nil
+  i.offroad = S.offOk and S.offState or nil
+  i.offroadLiftMm = S.offCmd * 1000
   return i
 end
 
@@ -736,16 +933,19 @@ local function qaClearRearMass()
 end
 
 M.init = init
-M.reset = reset
-M.updateGFX = updateGFX
-M.onCouplerAttached = onCouplerAttached
-M.onCouplerDetached = onCouplerDetached
+M.reset = FG.wrapReset("reset", reset)
+M.updateGFX = FG.wrap("updateGFX", updateGFX)
+M.onCouplerAttached = FG.wrap("onCouplerAttached", onCouplerAttached)
+M.onCouplerDetached = FG.wrap("onCouplerDetached", onCouplerDetached)
 
 M.setTrailerMode = setTrailerMode
 M.toggleTrailerMode = toggleTrailerMode
 M.getTrailerMode = getTrailerMode
 M.getLevelState = getLevelState
 M.getLevelInfo = getLevelInfo
+M.setOffroad = setOffroad
+M.toggleOffroad = toggleOffroad
+M.getOffroad = getOffroad
 M.setTrailerMass = setTrailerMass
 M.qaAddRearMass = qaAddRearMass
 M.qaClearRearMass = qaClearRearMass

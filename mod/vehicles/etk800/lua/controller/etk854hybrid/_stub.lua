@@ -9,7 +9,6 @@ function M.init(ctx)
 end
 
 function M.updateGFX(ctx, dt) end
-function M.updateFixedStep(ctx, dt) end
 function M.reset(ctx) end
 
 return M

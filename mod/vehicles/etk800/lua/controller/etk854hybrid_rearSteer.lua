@@ -740,7 +740,10 @@ local function limitStep(dt)
     tgt, rate, freeze = 0, c.centreRateDegS, false
     bits = bits + 2
   end
-  if s.absOn or s.dscAct then s.niT = c.limitHoldS else s.niT = max(0, s.niT - dt) end
+  -- the stock ABS cuts out at ~18 km/h of its speed estimate, earlier when the wheels lock deep: a
+  -- hard stop keeps the hold down to the freeze speed (below hardBrake.minKmh only)
+  local stopHold = s.niT > 0 and s.brake >= c.hardBrake.lo and s.kmh < c.hardBrake.minKmh and s.kmh > c.freezeKmh
+  if s.absOn or s.dscAct or stopHold then s.niT = c.limitHoldS else s.niT = max(0, s.niT - dt) end
   s.noIncrease = s.absOn or s.dscAct or s.niT > 0
   local cmd = s.cmdDeg
   if s.noIncrease then

@@ -17,6 +17,9 @@
 //   #cpMenu   control panel, opaque
 //   #cpTouch  touch ring at tp
 // window.etk854hybridCdView = view of the latest payload (pins the energy page's trailer page).
+// window.etk854hybridCdCovered = true while #cpMap or #cpMenu is displayed (both cover the whole
+//   page): the energy page stops drawing; when the layer goes, window.etk854hybridCdRedraw()
+//   (etk854hybrid_navi_screen.js) repaints it in the same script task, before the next frame.
 // No CSS animations / transitions (they freeze the vehicle texture in 0.39.4), hence no
 // navigator.css (bootscreen fade).
 // Desktop demo: #demo=menu | menu-ev | menu-chassis | menu-trailer | menu-display | map.
@@ -50,7 +53,8 @@
   var MAP_X = 256, MAP_Y = 178, MAP_SCALE = 1.25, MAP_PITCH = 55;
 
   // all mutable state in two tables (menu / map)
-  var S = { p: null, sig: "", ready: false, view: null, menu: false, wsig: [], wel: [], tp: "", demo: null, errs: {} };
+  var S = { p: null, sig: "", ready: false, view: null, menu: false, cov: false, covFault: false, wsig: [], wel: [], tp: "",
+    demo: null, errs: {} };
   var M = { data: null, fresh: false, g: null, push: false, ign: null, nav: null, load: 0, shown: false, asked: false };
   var $ = {};
 
@@ -317,6 +321,20 @@
   }
 
   // --------------------------------------------------------------- MAP view
+  // tells the energy page whether an opaque layer (panel or MAP view) is on top of it
+  function noteCover() {
+    var c = S.menu || M.shown;
+    if (c === S.cov) { return; }
+    S.cov = c;
+    window.etk854hybridCdCovered = c;
+    if (!c && typeof window.etk854hybridCdRedraw === "function") {
+      try { window.etk854hybridCdRedraw(); } catch (e) {
+        // logged once; the energy page still repaints with its next data frame
+        if (!S.covFault) { S.covFault = true; logErr("ETK854 FAULT: energy page redraw", e); }
+      }
+    }
+  }
+
   // visible = MAP view, panel closed (the opaque panel covers it) and ignition on
   function syncMap() {
     if (!S.ready) { return; }
@@ -327,6 +345,7 @@
       M.push = M.g !== null;
       if (want) { mapHeader(); }
     }
+    noteCover(); // every menu change (renderMenu) is followed by a syncMap()
     if (!want) { return; }
     if (!M.nav) { navLoad(); }
     if (M.nav) {

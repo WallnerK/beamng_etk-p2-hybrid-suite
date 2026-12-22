@@ -11,10 +11,11 @@
 --
 -- Called from etk854hybrid_8hp.lua (copy of the base automaticGearbox.lua):
 --   decide(dt, M)         gear decision (replaces determineTargetGearIndex)
---   manualOverride(g, M)  kickdown / EV lug protection in M<n>
---   lockup(dt, M)         torque-converter lock-up ratio
+--   lockup(dt, M)         torque-converter lock-up ratio (M<n> holds its gear:
+--                         no automatic shift there, only the lock-up acts)
 --   onShiftStart(g, M)    gear change time + ignition cut
 --   publish(dt, M)        HUD / VCU / QA electrics, every GFX frame
+--   entryGear(mode)       gear for entering D / S from N while rolling
 --   tempManual, setProgram, getProgram, getDebug, adapt, isTempManual
 --
 -- Per frame: sense -> program blend + adaptation -> demand integral -> holds
@@ -30,6 +31,9 @@
 -- ============================================================================
 
 local C = {}
+
+-- shared fault guard for the shift sizing (without it: plain RULES.upTime)
+local okUtil, util = pcall(require, "controller/etk854hybrid/etk854hybrid_util")
 
 local abs, min, max, floor, exp, sin = math.abs, math.min, math.max, math.floor, math.exp, math.sin
 local PI = math.pi
@@ -92,6 +96,13 @@ local K = {
   -- liftUp: pedal gate, max. steps, min. VCU off-hold left (else overlaps the K0 release)
   liftUpPedal = 0.05, liftUpMaxSteps = 3, liftUpRelMargin = 0.2,
   liftUpRelSoonS = 2.0, -- s, release due within this: target the decoupled regen floor
+  -- sizing of a coupled power-off upshift (RULES.sizeLiftUp): the budget share that
+  -- keeps the normal time, ICE drag without the VCU channel [Nm], longest shift with /
+  -- without an absorber budget [s], wait after the lift for the VCU's budget [s]
+  liftAbsFrac = 0.8, liftDragNm = 50, liftUpTimeMax = 0.8, liftUpTimeMaxNoAbs = 1.2, liftSizeWaitS = 0.06,
+  -- no gear fits: hold at most this long [s], and only below this pedal (as the VCU's
+  -- lift-off gate): a light pedal can balance the road load and would hold it for good
+  liftHoldMaxS = 1.0, liftHoldPedal = 0.02,
   -- decoupled regen upshift (regenUp): rpm floor, motor envelope share, max. steps
   regenUpMinRPM = 1500, regenUpEnvFrac = 0.90, regenUpMaxSteps = 2,
   brakeDnDecelCoupled = 1.5, -- m/s^2, ECO/COMFORT brake downshift with the ICE coupled
@@ -118,6 +129,11 @@ local K = {
   coastDwellS = 0.8,    -- s since the last shift before coastDn / evCoast
   -- EV lug: K0 open, shaft below evLugRPM at load u above evLugU; evCoast below evCoastRPM
   evLugRPM = 600, evLugU = 0.05, evCoastRPM = 900,
+  -- lock-up with the ICE coupled (C.lockup): open when the turbine rpm (in a held
+  -- gear predicted lockLeadS ahead: decel x rpm per m/s of the gear) falls below the
+  -- release point max(1.30 x idle, tcLockupRPM - 350), then at lockFastRel /s
+  -- (jbeam release 10 /s); M2 to rest at 5 m/s^2 opens at ~1400 rpm, not 910
+  lockLeadS = 0.40, lockFastRel = 20,
   -- the freeze watchdog restarts on every phase change (one phase <= ~1.2 s);
   -- the total cap only catches a sequencer that loops phases
   freezeTotalCoef = 2.5, -- total freeze cap = coef * freezeWatchdogS
@@ -144,6 +160,11 @@ local K = {
   -- iceStartDown stays this far below the cap: a start out of a lift still
   -- gains rpm in CRANK/SYNC and the SYNC re-check would shift back up
   startDnHeadroom = 500,
+  -- engagement-floor iceDn (rev cap active) only once the ICE request is this
+  -- old: nDotG (tau 0.15 s) still reads the steady EV cruise on the first
+  -- pending frames, the floor test then fires on cruise rpm and the rev-cap
+  -- re-check shifts back up mid-SYNC once the shaft accelerates
+  floorSettleS = 0.2,
   evSatLeadS = 1.5,     -- s, rpm prediction for torqueDownEvIce (request + start lead + blend)
   -- TC / DSC slip holds upshifts (inflated wheel speed), at most tcUpHoldS
   -- per event and below tcUpMaxFrac * nUpFull
@@ -636,6 +657,7 @@ local function senseHybrid(dt)
   S.icePending = (starting or (reqOn and (es == "OFF" or es == "IDLE"))) and not (e and e.isDisabled)
   S.evLogic = S.isEV and not S.icePending
   if starting then S.startT = S.startT + dt else S.startT = 0 end
+  if S.icePending then S.pendT = S.pendT + dt else S.pendT = 0 end
   S.startFreeze = starting and S.startT < P.startFreezeS
   S.syncBlocked = num(ev.etk854hybrid_iceSyncBlocked, 0) >= 0.5
   S.lead = (K.startLead[es] or 0) + (K.startBlendLead[S.prog or "COMFORT"] or 0)
@@ -1004,6 +1026,84 @@ function RULES.upTime(steps)
   return lerp(pv(PT.upTimeCalm), pv(PT.upTimeDyn), max(S.sEff, load)) + K.upTimeStep * max(0, steps - 1)
 end
 
+-- Power-off upshift with the ICE coupled: the ratio change slows ICE + rotor and
+-- hands inertia x speed drop to the car, a push with the pedal released. The
+-- E-machine absorbs it within the VCU's budget (etk854hybrid_inertiaMaxNm, 0 at a
+-- full battery / ABS / trailer stability). For k, then k-1 .. g+1:
+--   dw = |output AV| x (R[g] - R[k]), need = J x dw (mean torque = need / time)
+--   budget beside the running regen >= liftAbsFrac x need / upTime  -> upTime
+--   else need / (budget + ICE drag), the shortest time without a positive wheel
+--     torque, if within liftUpTimeMax (liftUpTimeMaxNoAbs without a budget)
+--   no gear fits -> S.szK = nil: hold the gear (engine braking), asked again next frame;
+--     after liftHoldMaxS, or with a light pedal at once: g+1 in the longest time
+-- Writes S.szK / S.szT (preset by RULES.liftPlan to the unsized shift).
+function RULES.sizeLiftUp(kWanted)
+  if S.liftT < K.liftSizeWaitS then
+    S.szK = nil
+    return
+  end
+  local ev, R, g = electrics.values, D.R, S.g
+  local wOut = abs(num(D.gearbox.outputAV1, 0))
+  local budget = max(0, num(ev.etk854hybrid_inertiaMaxNm, 0))
+  local drag = max(K.liftDragNm, num(ev.etk854hybrid_iceDragNm, 0))
+  local tMax = lerp(K.liftUpTimeMaxNoAbs, K.liftUpTimeMax, clamp01(budget / drag))
+  for k = kWanted, g + 1, -1 do
+    local t = RULES.upTime(k - g)
+    local need = P.Jin * wOut * (R[g] - R[k])
+    if budget - S.regenTq >= K.liftAbsFrac * need / t then
+      S.szK, S.szT = k, t
+      return
+    end
+    local tNeed = need / (budget + drag)
+    if tNeed <= tMax then
+      S.szK, S.szT = k, max(t, tNeed)
+      return
+    end
+  end
+  if S.pRaw <= K.liftHoldPedal then
+    S.szHeld, S.szHold0 = true, S.szHold0 or S.clock
+    if S.clock - S.szHold0 < K.liftHoldMaxS then
+      S.szK = nil
+      return
+    end
+  end
+  S.szK, S.szT = g + 1, max(RULES.upTime(1), tMax)
+end
+
+-- target gear + change time of an upshift to k: sized with the pedal released and
+-- the ICE coupled, else (also after a fault in the sizing) k and RULES.upTime.
+-- nil = hold the gear this frame.
+function RULES.liftPlan(k)
+  local t = RULES.upTime(k - S.g)
+  S.szK, S.szT = k, t
+  if S.coupled and S.pRaw < K.liftUpPedal and D.sizeLiftUp then
+    D.sizeLiftUp(k)
+    if S.szK == nil then
+      S.inhibit = "INERTIA"
+      return nil
+    end
+    S.szBase = RULES.upTime(S.szK - S.g)
+  end
+  return S.szK, S.szT
+end
+
+-- pedal pressed again during a stretched power-off upshift: finish the rest of the
+-- ratio change in the normal shift time (no decision runs while the gearbox shifts)
+function RULES.hurryShift(M)
+  local gb, base = D.gearbox, S.stretchT
+  if not (gb and gb.isShiftingUp) then
+    if S.shiftTau > 0.15 then S.stretchT = nil end   -- done (the flag rises one frame after the start)
+    return
+  end
+  if num(M.throttle, 0) < K.liftUpPedal then return end
+  S.stretchT = nil
+  local rate = abs(num(gb.gearRatio, 0) - num(gb.desiredGearRatio, 0)) / base
+  if rate > num(gb.gearRatioChangeRate, 0) then
+    gb.gearRatioChangeRate = rate
+    S.shiftT = S.shiftTau + base
+  end
+end
+
 -- kickdown time: base + step per skipped gear
 function RULES.kdTime(steps)
   return pv(PT.kdTimeBase) + pv(PT.kdTimeStep) * max(0, steps - 1)
@@ -1023,7 +1123,7 @@ function RULES.applyRelax()
   end
 end
 
--- EV lug: K0 open, shaft too slow under load (RULES.lug, C.manualOverride)
+-- EV lug: K0 open, shaft too slow under load (RULES.lug; D / S only)
 function RULES.evLugging()
   return S.isEV and S.n < K.evLugRPM and S.u > K.evLugU
 end
@@ -1131,7 +1231,8 @@ function RULES.iceStartDown()
   local lim = S.capActive and (S.startCap - K.startDnHeadroom) or P.kdMax
   -- engagement floor (the low dn rows would let the ICE couple near idle):
   -- highest gear reaching S.engageMin within the cap
-  if g > 1 and RULES.nPred(g) < S.engageMin and RULES.engageFloorWanted(g) then
+  local settled = not S.capActive or S.pendT >= K.floorSettleS
+  if g > 1 and settled and RULES.nPred(g) < S.engageMin and RULES.engageFloorWanted(g) then
     local h = g - 1
     while h > 1 and RULES.nPred(h) < S.engageMin and RULES.nPred(h - 1) <= lim do h = h - 1 end
     if RULES.nPred(h) <= lim then return h, "iceDn", K.tIceDn end
@@ -1310,7 +1411,11 @@ function RULES.liftUp()
     fl = max(fl, K.REGEN_FLOOR[S.regenLvl] or 1500)
   end
   for k = top, g + 1, -1 do
-    if n * R[k] / R[g] >= fl then return k, "liftUp", RULES.upTime(k - g) end
+    if n * R[k] / R[g] >= fl then
+      local kz, t = RULES.liftPlan(k)
+      if kz then return kz, "liftUp", t end
+      return nil
+    end
   end
   return nil
 end
@@ -1665,9 +1770,11 @@ function RULES.runPartLoad(dt)
   end
   S.upCand = k
   if S.upCandT >= S.upCandDeb then
+    local kz, t = RULES.liftPlan(k)
+    if not kz then return nil end -- held (INERTIA), the candidate stays confirmed
     S.upCand, S.upCandT = nil, 0
-    local reason = S.evLogic and "evUp" or ((k > g + 1) and "skipUp" or "mapUp")
-    return k, reason, RULES.upTime(k - g)
+    local reason = S.evLogic and "evUp" or ((kz > g + 1) and "skipUp" or "mapUp")
+    return kz, reason, t
   end
   return nil
 end
@@ -1776,6 +1883,9 @@ function C.decide(dt, M)
   updateDemand(dt)
   updateHolds(dt)
   S.inhibit = ""
+  S.szBase = nil
+  if not S.szHeld then S.szHold0 = nil end -- the hold of RULES.sizeLiftUp has ended
+  S.szHeld = false
   local g = S.g
   S.target = g
   local mode = D.AH.mode
@@ -1809,31 +1919,12 @@ function C.decide(dt, M)
   return g
 end
 
--- H3: M<n> manual mode - kickdown edge and EV lug protection only
-function C.manualOverride(gearIndex, M)
-  local gb = D.gearbox
-  if not gb or gb.isShifting or S.g < 1 then return gearIndex end
-  if S.pRaw >= P.kickdownPedal and S.kdArmed then
-    S.kdArmed = false
-    local h = RULES.kickTarget()
-    if h and h < gearIndex then
-      S.pendTarget, S.pendReason, S.pendClock = h, "Mkd", S.clock
-      S.pendTime = RULES.kdTime(S.g - h)
-      S.lastReason, S.target = "Mkd", h
-      return h
-    end
-  end
-  if RULES.evLugging() and gearIndex > 1 then
-    S.pendTarget, S.pendReason, S.pendTime = gearIndex - 1, "lug", K.tLug
-    S.pendClock = S.clock
-    S.lastReason, S.target = "lug", gearIndex - 1
-    return gearIndex - 1
-  end
-  return gearIndex
-end
-
 -- H4: lock-up ratio: latched lock with hysteresis instead of the base linear
--- ramp; EV thresholds when the ICE is not coupled
+-- ramp; EV thresholds when the ICE is not coupled. ICE coupled: released on
+-- the turbine rpm (in a held gear predicted K.lockLeadS ahead) and fast, so
+-- slowing to rest in a held gear (M2) runs on the converter before the ICE
+-- nears idle; the guard is published (etk854hybrid_lockIceGuard 1 fast /
+-- 2 hard) so the VCU's regen lock-up lets go.
 function C.lockup(dt, M)
   local sm = D.lockSm
   if not sm then return 0 end
@@ -1842,12 +1933,29 @@ function C.lockup(dt, M)
   local g = gb.gearIndex or 0
   local mode = D.AH.mode
   local L = 0
-  local hard = false
+  local hard, fast = false, false
+  local nOffIce = max(1.30 * P.idle, P.tcLockupRPM - 350)
+  -- gear held to rest (M<n>: min gear = selected gear; 1st; temporary manual):
+  -- release on the predicted rpm. D / S 2nd+ downshift at ~900-1100 rpm when
+  -- slowing: a look-ahead (or the fast release at all, N57 brakes down to
+  -- ~900) would open + re-close the lock-up before every downshift there
+  local held = S.tm.active or g <= max(1, tonumber(D.AH.minGearIndex) or 1)
+  -- synchronous rpm drop [rpm/s] = decel x rpm per m/s of this gear (S.n / v)
+  local nDrop = (held and S.v > 1) and max(0, S.decel) * S.n / S.v or 0
   if g <= 0 or mode == "P" or mode == "N" or mode == "R" then
     S.lockLatched = false
   elseif S.abs or (S.coupled and (S.nIce < 1.15 * P.idle or S.decel > 7)) then
     -- ABS, ICE stall guard, emergency stop: open NOW
     hard = true
+    S.lockLatched = false
+  elseif S.lugCoupled and S.engState ~= "RELEASE" and (held or not S.coupled)
+     and S.nIn - nDrop * K.lockLeadS < nOffIce then
+    -- ICE on the shaft, turbine (held gear: predicted) below the release point:
+    -- open fast. Held gear: ICE ON / ENGAGE / BLEND; D / S 2nd+: only ENGAGE /
+    -- BLEND (K0 closing drags the ICE, the EV thresholds below would keep the
+    -- lock to 500 rpm), ICE ON there keeps the latch + VCU margin of HEAD.
+    -- Not in RELEASE: K0 is opening, the ICE leaves the shaft anyway.
+    fast = true
     S.lockLatched = false
   elseif (S.brake >= 0.2 and S.v < 4.2) or S.launch == "READY"
       or (S.launch == "ACTIVE" and S.launchT < 1.0) then
@@ -1858,12 +1966,15 @@ function C.lockup(dt, M)
     L = (kmh >= 12 and S.pLoad < 0.7) and clamp01((kmh - 12) / 8) or 0
   elseif g >= P.lockupMinGear then
     local nOn = S.coupled and P.tcLockupRPM or 800
-    local nOff = S.coupled and max(1.30 * P.idle, nOn - 350) or 500
+    local nOff = S.coupled and nOffIce or 500
+    -- ICE coupled: the partial ramp starts at the release point, not below it
+    -- (N57: 910-1000 instead of 750-1000 rpm), pulling away stays on the converter
+    local nLo = S.coupled and min(max(nOn - P.lockupRange, nOff), nOn - 50) or nOn - P.lockupRange
     if S.lockLatched and S.nIn < nOff then S.lockLatched = false end
     if S.lockLatched then
       L = 1
     else
-      L = clamp01((S.nIn - (nOn - P.lockupRange)) / P.lockupRange)
+      L = clamp01((S.nIn - nLo) / (nOn - nLo))
       if L >= 1 then S.lockLatched = true end
     end
   end
@@ -1888,9 +1999,14 @@ function C.lockup(dt, M)
     end
   end
 
+  -- 2 = hard open (VCU drops its regen lock-up at once), 1 = fast release
+  electrics.values.etk854hybrid_lockIceGuard = hard and 2 or (fast and 1 or 0)
   if hard then
     sm:set(0)
     return 0
+  end
+  if fast then
+    return sm:getWithRate(0, dt, K.lockFastRel)
   end
   -- no blanket brake release: recuperation needs the lock
   return sm:get(clamp01(L), dt)
@@ -1901,14 +2017,17 @@ function C.onShiftStart(newGear, M)
   local gb = D.gearbox
   local old = gb.gearIndex or 0
   local t, why
+  S.stretchT = nil
   if S.pendTarget == newGear and newGear ~= old and S.clock - S.pendClock <= K.pendMaxAge then
     t, why = S.pendTime, S.pendReason
+    -- stretched by RULES.sizeLiftUp: remember the normal time (RULES.hurryShift)
+    if S.szBase and newGear > old and t > S.szBase + 0.01 then S.stretchT = S.szBase end
   else
     -- lever/paddle in M, arcade R/N handling, mode clamps
     why = "ext"
     t = (newGear > old and old >= 1) and RULES.upTime(newGear - old) or 0.25
   end
-  S.pendTarget = nil
+  S.pendTarget, S.szBase = nil, nil
   local mode = D.AH.mode
   local sm_ = mode == "S" or (type(mode) == "string" and mode:sub(1, 1) == "M")
   local up = newGear > old and old >= 1
@@ -1943,6 +2062,7 @@ function C.publish(dt, M)
   local ev = electrics.values
   local gb = D.gearbox
   local coef = 1
+  if S.stretchT then RULES.hurryShift(M) end
   if S.shiftActive then
     S.shiftTau = S.shiftTau + dt
     local shifting = gb and gb.isShifting
@@ -1970,6 +2090,7 @@ function C.publish(dt, M)
   ev.etk854hybrid_shiftTopGear = S.topGear
   ev.etk854hybrid_shiftRelax = S.sportRelax and 1 or 0
   ev.etk854hybrid_gbRatio = gb and gb.gearRatio or 0 -- momentary ratio (shift-duration telemetry)
+  ev.etk854hybrid_shiftTimeS = S.shiftT -- commanded gear change time of the last shift
   -- Tav in this gear: cap of the VCU's wheel-torque demand reference
   ev.etk854hybrid_shiftTavNm = Tav(S.n)
   -- EV power line: blend weight, EV upshift threshold [post-shift rpm]
@@ -2012,6 +2133,38 @@ function C.isTempManual()
   return S.tm ~= nil and S.tm.active == true
 end
 
+-- H10: gear for entering D / S from N while rolling forward (the base logic
+-- engages the lowest gear below 0.9 x the ICE's maxAV, e.g. 3rd at 100 km/h).
+-- Rule of the sail preselect: the highest gear of the entered program at or
+-- above max(lug floor + 250, light-load up row of the gear below); beyond the
+-- program's top gear only at the full-load upshift point (as fullUp). S.n is 0
+-- in N, so the rpm comes from the gearbox output speed. nil (standstill,
+-- rolling backwards, launch control armed) = the caller keeps the base loop.
+function C.entryGear(mode)
+  local gb, R = D.gearbox, D.R
+  if not gb or S.v < K.stopSpeed or S.launch ~= "IDLE" then return nil end
+  local nOut = num(gb.outputAV1, 0) * AV2RPM
+  if nOut <= 0 then return nil end
+  local w0, sEff0, sUp0, kUs0, rlx0, top0 = S.w, S.sEff, S.sEffUp, S.kUpShift, S.sportRelax, S.topGear
+  if mode == "S" and S.prog ~= "SPORT" then
+    -- lever S out of another program: SPORT rows, adaptation, top gear and
+    -- relax as the program has them once it is blended in (cf. shadowPlan)
+    SHW.ECO, SHW.COMFORT, SHW.SPORT, SHW.MANUAL = 0, 0, 1, 0
+    S.w = SHW
+    S.sEff = min(pv(PT.sEffCap), clamp01(RULES.adaptRaw(PT.adaptGain)))
+    S.topGear = min(D.topSport, S.modeMax)
+    S.sportRelax = S.sportCalm
+    RULES.applyRelax()
+  end
+  local need0 = S.lugMinEff + 250
+  local k = S.topGear
+  while k > 1 and nOut * R[k] < max(need0, nUpPost(k - 1, 0.20, 0)) do k = k - 1 end
+  S.w, S.sEff, S.sEffUp, S.kUpShift, S.sportRelax, S.topGear = w0, sEff0, sUp0, kUs0, rlx0, top0
+  local lim = S.evLogic and S.nFullEV or P.nUpFull
+  while k < S.modeMax and nOut * R[k] >= lim do k = k + 1 end
+  return k
+end
+
 -- H6: adaptation index 0..1 (the shift logic's shiftingAggression)
 function C.adapt()
   return S.sEff or 0
@@ -2044,7 +2197,7 @@ function C.getDebug()
     lugMinEff = S.lugMinEff, upFloor = S.upFloor, hunt = S.hunt, frozen = S.frozen,
     cornerHold = S.cornerHold, liftOffT = S.liftOffT, tempManual = S.tm.active,
     nUpFull = P.nUpFull, kdMax = P.kdMax, family = P.family,
-    icePending = S.icePending, evLogic = S.evLogic, capActive = S.capActive, startT = S.startT,
+    icePending = S.icePending, evLogic = S.evLogic, capActive = S.capActive, startT = S.startT, pendT = S.pendT,
     startFreeze = S.startFreeze, nDotG = S.nDotG,
     topGear = S.topGear, sportRelax = S.sportRelax, sportCalmT = S.sportCalmT, liftT = S.liftT,
     lastDnPassive = S.lastDnPassive, tUpAfterUp = S.tUpAfterUp, tUpAfterDn = S.tUpAfterDn,
@@ -2068,7 +2221,7 @@ local function newState()
     slipUpOK = true, slipDnOK = true,
     deMode = "COMFORT", edrive = "AUTO_EDRIVE",
     k0 = 1, engState = "ON", engFallback = true, coupled = true, lugCoupled = true, isEV = false,
-    icePending = false, evLogic = false, startT = 0, startFreeze = false, syncBlocked = false,
+    icePending = false, evLogic = false, startT = 0, startFreeze = false, syncBlocked = false, pendT = 0,
     lead = 0, nDotG = 0, capActive = false, tcT = 0,
     sail = "DRIVE", launch = "IDLE", launchT = 0, regenLvl = "MED", regenOn = false, regenTq = 0,
     holdKind = "none", holdRemain = 0, evIce = false,
@@ -2097,6 +2250,8 @@ local function newState()
     upCand = nil, upCandT = 0, upCandDeb = 0.20, tdIceT = 0, tdEvT = 0, uLatch = -1, planned = 0,
     pendTarget = nil, pendReason = "", pendTime = 0.30, pendClock = -1e9,
     shiftActive = false, shiftUp = false, shiftT = 0, shiftTau = 0, shiftWait = 0,
+    szK = nil, szT = nil, szBase = nil, stretchT = nil, -- sized power-off upshift
+    szHeld = false, szHold0 = nil,
     pending = false, inhibit = "", lastReason = "", target = 0,
     lockLatched = false,
     tm = {active = false, req = 0, idleT = 0},
@@ -2204,6 +2359,8 @@ local function initParams(jb, engine)
   local motor = powertrain.getDevice("integratedMotor")
   P.motorMaxRPM = motor and num(motor.maxRPM, nil) or (motor and num(motor.maxAV, 0) * AV2RPM) or 10000
   if P.motorMaxRPM <= 0 then P.motorMaxRPM = 10000 end
+  -- input-side inertia with K0 closed (the engine's value already holds the K0's share)
+  P.Jin = max(0, num(engine and engine.inertia, 0.29)) + max(0, num(motor and motor.inertia, 0.12))
 
   local capSec = v and v.data and v.data.etk854hybridSystemCap
   P.sysCapBase = (type(capSec) == "table" and num(capSec.baseNm, nil)) or K.SYS_CAP_DEFAULT
@@ -2312,6 +2469,14 @@ function C.init(jbeamData, engine, gearbox, torqueConverter, sharedFunctions, au
   -- newTemporalSmoothing(inRate, outRate) uses the SECOND rate moving away
   -- from 0 (engage), the first towards 0 (release)
   D.lockSm = torqueConverter and newTemporalSmoothing(P.lockRelease, P.lockEngage) or nil
+  -- shift sizing under the shared fault guard, new latch on every reset. A fault = the
+  -- unsized shift (safe state), logged once
+  if okUtil and type(util) == "table" and util.faultGuard then
+    D.sizeLiftUp = util.faultGuard("etk854hybrid8hp", function()
+      S.szK, S.szT = nil, nil
+      D.sizeLiftUp = nil
+    end).wrap("sizeLiftUp", RULES.sizeLiftUp)
+  end
 
   C.P, C.S = P, S
   log("I", "etk854hybrid8hp", string.format(

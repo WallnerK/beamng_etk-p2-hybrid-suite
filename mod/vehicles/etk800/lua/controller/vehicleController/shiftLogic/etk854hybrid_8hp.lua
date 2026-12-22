@@ -11,13 +11,20 @@
 --   H2 determineTargetGearIndex -> core.decide
 --   H3 no throttle cut while shifting (the throttle IS the VCU pedal input; torque
 --      intervention via etk854hybrid_shiftTorqueCoef, legacyPedalCut restores the
---      base cut for a VCU without it); M<n> -> core.manualOverride
+--      base cut for a VCU without it); M<n> holds the selected gear (no
+--      automatic shift at all, the base autoDownShiftInM is gone)
 --   H4 lock-up -> core.lockup        H5 shift time / ignition cut from the core
 --   H6 shiftingAggression = 8HP adaptation index
 --   H7 gear name M<n> in temporary manual          H8 core.publish every frame
---   H9 setProgram / getProgram / getDebug          H10 D <-> S keeps the gear
+--   H9 setProgram / getProgram / getDebug
+--   H10 entering D / S while rolling: D <-> S and M<n> keep the gear, N takes
+--       the program's gear (core.entryGear)
 --   H11 temporary-manual paddle taps   H12 isEngineRunning = hybrid READY
 --   H13 arcade: two-pedal standstill engages the forward mode
+--   H14 arcade: no auto-brake / auto-N while the hill descent control holds a crawl
+--       speed (etk854hybrid_hdc == 2, last frame): it would brake the car out of the
+--       set speed (4 km/h is below the 5 rad/s threshold); a braked stop ends the HDC
+--       control first, then the stock behaviour applies
 -- vehicleController only looks in the global lua/vehicle tree, so this file is
 -- loaded through the one-line shim controller/shiftLogic-etk854hybrid_8hp.lua.
 -- ============================================================================
@@ -92,8 +99,6 @@ local automaticHandling = {
   modeIndex = 0,
   maxAllowedGearIndex = 0,
   minAllowedGearIndex = 0,
-  autoDownShiftInM = true,
-  autoDownShiftInMMinGear = 2,
   defaultForwardMode = "D",
   throttleCoefWhileShifting = 1,
   legacyPedalCut = false
@@ -208,10 +213,26 @@ local function setDefaultForwardMode(mode)
   end
 end
 
--- H10: D <-> S while rolling keeps the gear and lets the program decide; the base
--- drops straight to the lowest gear below 0.9 * maxAV.
-local function keepsForwardGear(previousMode, newMode)
-  return (previousMode == "D" or previousMode == "S") and (newMode == "D" or newMode == "S") and gearbox.gearIndex >= 1
+-- H10: entering D / S while rolling forward; true = handled here, the base loop
+-- of the caller (lowest gear below 0.9 * maxAV, e.g. 3rd at 100 km/h) is skipped.
+-- D <-> S and M<n> -> D / S keep the engaged gear at any speed and let the program
+-- decide (as setProgram does; at a standstill its stop rule selects 1st in the
+-- next frames); N -> D / S engages the program's gear (core.entryGear).
+-- N at a standstill or rolling backwards, P, R and every entry into M1 keep the
+-- base behaviour.
+local function entersForwardRolling(previousMode, newMode)
+  if newMode ~= "D" and newMode ~= "S" then
+    return false
+  end
+  if gearbox.gearIndex >= 1 then
+    return previousMode == "D" or previousMode == "S" or string.sub(previousMode, 1, 1) == "M"
+  end
+  local gearIndex = previousMode == "N" and core.entryGear(newMode) or nil
+  if gearIndex then
+    gearbox:setGearIndex(gearIndex, 0)
+    return true
+  end
+  return false
 end
 
 local function shiftUp()
@@ -242,7 +263,7 @@ local function shiftUp()
     end
   end
 
-  if (automaticHandling.mode == "D" or automaticHandling.mode == "R" or automaticHandling.mode == "S") and not keepsForwardGear(previousMode, automaticHandling.mode) then
+  if (automaticHandling.mode == "D" or automaticHandling.mode == "R" or automaticHandling.mode == "S") and not entersForwardRolling(previousMode, automaticHandling.mode) then
     local gearIndex = 1
     local tmpEngineAV = gearbox.outputAV1 * gearbox.gearRatios[gearIndex]
 
@@ -286,7 +307,7 @@ local function shiftDown()
     end
   end
 
-  if (automaticHandling.mode == "D" or automaticHandling.mode == "R" or automaticHandling.mode == "S") and not keepsForwardGear(previousMode, automaticHandling.mode) then
+  if (automaticHandling.mode == "D" or automaticHandling.mode == "R" or automaticHandling.mode == "S") and not entersForwardRolling(previousMode, automaticHandling.mode) then
     local gearIndex = 1
     local tmpEngineAV = gearbox.outputAV1 * gearbox.gearRatios[gearIndex]
 
@@ -326,7 +347,7 @@ local function shiftToGearIndex(index)
   local previousMode = automaticHandling.mode
   automaticHandling.mode = desiredMode
 
-  if (automaticHandling.mode == "D" or automaticHandling.mode == "R" or automaticHandling.mode == "S" or automaticHandling.mode == "M1") and not keepsForwardGear(previousMode, automaticHandling.mode) then
+  if (automaticHandling.mode == "D" or automaticHandling.mode == "R" or automaticHandling.mode == "S" or automaticHandling.mode == "M1") and not entersForwardRolling(previousMode, automaticHandling.mode) then
     local gearIndex = 1
     local tmpEngineAV = gearbox.outputAV1 * gearbox.gearRatios[gearIndex]
 
@@ -429,13 +450,14 @@ local function updateInGearArcade(dt)
   end
   updateTorqueConverter(dt)
 
-  -- neutral gear handling
+  -- neutral gear handling (H14: not while the hill descent control holds its crawl speed)
+  local hdcHold = electrics.values.etk854hybrid_hdc == 2
   if abs(gearbox.gearIndex) <= 1 and M.timer.neutralSelectionDelayTimer <= 0 then
-    if automaticHandling.mode ~= "P" and abs(M.smoothedValues.avgAV) < M.gearboxHandling.arcadeAutoBrakeAVThreshold and M.throttle <= 0 then
+    if not hdcHold and automaticHandling.mode ~= "P" and abs(M.smoothedValues.avgAV) < M.gearboxHandling.arcadeAutoBrakeAVThreshold and M.throttle <= 0 then
       M.brake = max(M.brake, M.gearboxHandling.arcadeAutoBrakeAmount)
     end
 
-    if automaticHandling.mode ~= "N" and abs(M.smoothedValues.avgAV) < M.gearboxHandling.arcadeAutoBrakeAVThreshold and M.smoothedValues.throttle <= 0 then
+    if not hdcHold and automaticHandling.mode ~= "N" and abs(M.smoothedValues.avgAV) < M.gearboxHandling.arcadeAutoBrakeAVThreshold and M.smoothedValues.throttle <= 0 then
       gearIndex = 0
       automaticHandling.mode = "N"
       applyGearboxMode()
@@ -514,18 +536,14 @@ local function updateInGear(dt)
   M.isArcadeSwitched = false
 
   local gearIndex = determineTargetGearIndex(dt)
-  local gearboxInputAV = gearbox.inputAV
   local isManualMode = string.sub(automaticHandling.mode, 1, 1) == "M"
 
   --enforce things like L and M modes
   gearIndex = min(max(gearIndex, automaticHandling.minGearIndex), automaticHandling.maxGearIndex)
-  if isManualMode and gearIndex > automaticHandling.autoDownShiftInMMinGear and gearboxInputAV < engine.idleAV * 1.2 and M.shiftPreventionData.wheelSlipShiftDown and automaticHandling.autoDownShiftInM then
-    gearIndex = gearIndex - 1
-  end
-  -- H3: kickdown / EV lug protection in M<n>; the mode string follows below
-  if isManualMode then
-    gearIndex = core.manualOverride(gearIndex, M)
-  end
+  -- H3: M<n> = the driver's gear, nothing shifts by itself (PLAN 17.1): no base
+  -- stall downshift (autoDownShiftInM), no kickdown / lug downshift, no limiter
+  -- upshift (the clamp above; the rev limiter cuts). Coming to rest and pulling
+  -- away run on the converter: core.lockup opens the lock-up ahead of idle.
 
   updateTorqueConverter(dt)
 
@@ -665,8 +683,6 @@ local function init(jbeamData, sharedFunctionTable)
   automaticHandling.mode = automaticHandling.modes[automaticHandling.modeIndex]
   automaticHandling.maxGearIndex = gearbox.maxGearIndex
   automaticHandling.minGearIndex = gearbox.minGearIndex
-  automaticHandling.autoDownShiftInM = jbeamData.autoDownShiftInM == nil and true or jbeamData.autoDownShiftInM
-  automaticHandling.autoDownShiftInMMinGear = jbeamData.autoDownShiftInMMinGear == nil and 2 or jbeamData.autoDownShiftInMMinGear
   automaticHandling.throttleCoefWhileShifting = jbeamData.throttleCoefWhileShifting or 1
 
   M.maxRPM = engine.maxRPM

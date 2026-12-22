@@ -48,6 +48,10 @@
 --   trailerAirBar, trailerSpringBar, trailerServiceBar,
 --   trailerSpringCoef (spring-brake share 0..1, 413685 Pa -> 0); -1 = unknown
 -- API: setEnabled(on), toggle(), getState(), debugSetPressure(bar), debugVent(barPerS)
+--
+-- Software fault (a Lua error in an engine-called hook, see faultSafeState):
+-- motor off, receiver left as it is, trailer supply valve open (stock
+-- behaviour); airState OFF with airInhibit FAULT, pressures unknown.
 
 local M = {}
 
@@ -492,8 +496,59 @@ local function onCouplerDetached(nodeId, obj2id, obj2nodeId, breakForce)
   end
 end
 
+-- ----------------------------------------------------------------- fault
+-- Fault containment of the engine-called hooks (etk854hybrid_util.faultGuard).
+-- Safe state = compressor off, receiver left as it is: no HV draw, no air
+-- delivered, no relief / vent; whatever the failing frame had already written
+-- (e.g. tank energy without the battery draw) stays. Trailer supply valve OPEN
+-- (tank.consumerPressureCoef 1 = the stock tank without this controller): the
+-- trailer follows the receiver and applies its spring brakes by its own stock
+-- limits. Closing it instead would apply them at once, also while driving, and
+-- leaving a closed valve closed would lock the trailer for good, as nothing
+-- refills the receiver.
+-- Channels: airState OFF, airInhibit FAULT, switch shown off, power / flow 0,
+-- valve 1; pressures unknown: airPressureBar nil ("--" in the UI), supply 0,
+-- trailer -1. airTrailer keeps its last value (coupler detection is off).
+-- setEnabled is refused until a vehicle reset re-arms the controller; the
+-- driver's switch position is kept for then.
+local function faultSafeState()
+  local tank = S.tank
+  S.running, S.demand, S.spin, S.runTime = false, false, 0, 0
+  S.powerW, S.flowLpm, S.relief, S.ventBarPerS = 0, 0, false, 0
+  S.state = tank and "OFF" or "NO TANK"
+  S.inhibit = tank and "FAULT" or "NO TANK"
+  S.trlValve, S.trlLowT, S.trlMsg = tank ~= nil, 0, false
+  local ev = electrics.values
+  ev.etk854hybrid_airState = S.state
+  ev.etk854hybrid_airInhibit = S.inhibit
+  ev.etk854hybrid_airCompressor = 0
+  ev.etk854hybrid_airEnabled = 0
+  ev.etk854hybrid_airPowerW = 0
+  ev.etk854hybrid_airFlowLpm = 0
+  ev.etk854hybrid_airRelief = 0
+  ev.etk854hybrid_airPressureBar = nil
+  ev.etk854hybrid_airSupplyBar = 0
+  ev.etk854hybrid_airTrlValve = tank and 1 or 0
+  ev.etk854hybrid_trailerAirBar = -1
+  ev.etk854hybrid_trailerSpringBar = -1
+  ev.etk854hybrid_trailerServiceBar = -1
+  ev.etk854hybrid_trailerSpringCoef = -1
+  if tank then
+    tank.consumerPressureCoef = 1
+  end
+  if S.sfx then
+    obj:setVolumePitchCT(S.sfx, 0, 0, 0, 0)
+  end
+end
+
+local FG = require("controller/etk854hybrid/etk854hybrid_util").faultGuard("etk854hybrid_airCompressor", faultSafeState)
+
 -- ------------------------------------------------------------------- API
 local function setEnabled(on)
+  if FG.fault then
+    message("Air compressor unavailable - fault")
+    return false
+  end
   on = on and true or false
   if on == S.enabled then
     return S.enabled
@@ -648,11 +703,11 @@ local function reset()
 end
 
 M.init = init
-M.initSounds = initSounds
-M.reset = reset
-M.updateGFX = updateGFX
-M.onCouplerAttached = onCouplerAttached
-M.onCouplerDetached = onCouplerDetached
+M.initSounds = FG.wrap("initSounds", initSounds)
+M.reset = FG.wrapReset("reset", reset)
+M.updateGFX = FG.wrap("updateGFX", updateGFX)
+M.onCouplerAttached = FG.wrap("onCouplerAttached", onCouplerAttached)
+M.onCouplerDetached = FG.wrap("onCouplerDetached", onCouplerDetached)
 M.setEnabled = setEnabled
 M.toggle = toggle
 M.getState = getState

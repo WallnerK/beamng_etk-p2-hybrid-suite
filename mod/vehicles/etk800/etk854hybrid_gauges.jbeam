@@ -13,7 +13,10 @@
 //    * gauge.displayData   REPLACES the dash's displayData (dict sections merge
 //                      key by key): it lists every channel the page reads in game.
 //                      Channels of missing optional parts arrive as 0 (air ->
-//                      no AIR chip, clusterView -> HYBRID view); pedal* /
+//                      no AIR chip, clusterView -> HYBRID view, cruiseSetKmh ->
+//                      no SET chip of the cruise control, hdc -> no HDC chip of
+//                      the hill descent control, extCharging -> no charging
+//                      view of the charge port part); pedal* /
 //                      evZoneOpen / iceDeficitS drive the ECO PRO demand caret;
 //                      customModules "fuel" = on-board computer.
 //    * controller      custom module etk854hybrid_gaugeData without a custom
@@ -30,8 +33,8 @@
 //  etk854hybrid_navi_energyflow re-targets the dash's beamNavigator "etk800_navi"
 //  through a top-level section of the same name (our page, 512x256);
 //  etk854hybrid_screenData streams the data. An empty slot restores the stock map.
-//  etk854hybrid_cockpitPanel owns the views (centre ENERGY / MAP / TRAILER + MENU
-//  panel, cluster view with AUTO = driving experience). Inputs: 26 touch boxes
+//  etk854hybrid_cockpitPanel owns the views (centre ENERGY / MAP / TRAILER / OFFROAD
+//  + MENU panel, cluster view with AUTO = driving experience). Inputs: 26 touch boxes
 //  over the glass, the etk854hybrid_cd* / _clusterViewNext actions (default keys
 //  in inputmaps/keyboard_etk854hybrid.json) and the DISPLAY row of the Actions app.
 // =============================================================================
@@ -74,7 +77,9 @@
                 "etk854hybrid_pedalZone", "etk854hybrid_pedalEvFrac", "etk854hybrid_pedalBandFrac",
                 "etk854hybrid_pedalIceJoin", "etk854hybrid_evZoneOpen",
                 "etk854hybrid_iceDeficitS",
-                "etk854hybrid_clusterView"
+                "etk854hybrid_clusterView", "etk854hybrid_cruiseSetKmh",
+                "etk854hybrid_hdc", "etk854hybrid_hdcSetKmh", "etk854hybrid_hdcOff",
+                "etk854hybrid_extCharging", "etk854hybrid_extChargeKw", "etk854hybrid_extChargeEtaMin"
             ],
             "powertrain": [
                 ["deviceName", "property"]
@@ -143,7 +148,9 @@
                 "etk854hybrid_pedalZone", "etk854hybrid_pedalEvFrac", "etk854hybrid_pedalBandFrac",
                 "etk854hybrid_pedalIceJoin", "etk854hybrid_evZoneOpen",
                 "etk854hybrid_iceDeficitS",
-                "etk854hybrid_clusterView"
+                "etk854hybrid_clusterView", "etk854hybrid_cruiseSetKmh",
+                "etk854hybrid_hdc", "etk854hybrid_hdcSetKmh", "etk854hybrid_hdcOff",
+                "etk854hybrid_extCharging", "etk854hybrid_extChargeKw", "etk854hybrid_extChargeEtaMin"
             ],
             "powertrain": [
                 ["deviceName", "property"]
@@ -212,7 +219,9 @@
                 "etk854hybrid_pedalZone", "etk854hybrid_pedalEvFrac", "etk854hybrid_pedalBandFrac",
                 "etk854hybrid_pedalIceJoin", "etk854hybrid_evZoneOpen",
                 "etk854hybrid_iceDeficitS",
-                "etk854hybrid_clusterView"
+                "etk854hybrid_clusterView", "etk854hybrid_cruiseSetKmh",
+                "etk854hybrid_hdc", "etk854hybrid_hdcSetKmh", "etk854hybrid_hdcOff",
+                "etk854hybrid_extCharging", "etk854hybrid_extChargeKw", "etk854hybrid_extChargeEtaMin"
             ],
             "powertrain": [
                 ["deviceName", "property"]
@@ -281,7 +290,9 @@
                 "etk854hybrid_pedalZone", "etk854hybrid_pedalEvFrac", "etk854hybrid_pedalBandFrac",
                 "etk854hybrid_pedalIceJoin", "etk854hybrid_evZoneOpen",
                 "etk854hybrid_iceDeficitS",
-                "etk854hybrid_clusterView"
+                "etk854hybrid_clusterView", "etk854hybrid_cruiseSetKmh",
+                "etk854hybrid_hdc", "etk854hybrid_hdcSetKmh", "etk854hybrid_hdcOff",
+                "etk854hybrid_extCharging", "etk854hybrid_extChargeKw", "etk854hybrid_extChargeEtaMin"
             ],
             "powertrain": [
                 ["deviceName", "property"]
@@ -316,7 +327,7 @@
     "information":{
         "authors":"Deuflhard",
         "name":"ActiveHybrid Center Display: Energy Flow",
-        "description":"Replaces the map on the center display with an ActiveHybrid page: animated energy flow (engine, K0, e-machine, transmission, axles, battery), state of charge, EV range, power readings and consumption history. Selectable views (energy flow, map, trailer) and an on-screen settings panel, operated by touch (click on the display) or by controller keys. Leave the slot empty for the stock navigation.",
+        "description":"Replaces the map on the center display with an ActiveHybrid page: animated energy flow (engine, K0, e-machine, transmission, axles, battery), state of charge, EV range, power readings and consumption history. Selectable views (energy flow, map, trailer, offroad) and an on-screen settings panel, operated by touch (click on the display) or by controller keys. Leave the slot empty for the stock navigation.",
         "value":400
     },
     "slotType" : "gps",

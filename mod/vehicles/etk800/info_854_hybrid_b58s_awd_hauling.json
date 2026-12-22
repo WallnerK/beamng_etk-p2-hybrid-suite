@@ -1,0 +1,29 @@
+{
+    "Configuration": "ActiveHybrid 40e Perf. xAllrad Hauling",
+    "Author": "Deuflhard",
+    "useSubCluster": true,
+    "vehicleSelectorSubCluster": "ActiveHybrid",
+    "SubModel": "ActiveHybrid",
+    "vehicleSelectorSubGroup": "ActiveHybrid 40e - I6 Gasoline",
+    "Population": 0,
+    "Body Style": "Wagon",
+    "Config Type": "Custom",
+    "Country": "Germany",
+    "Description": "Tow car: 40e Performance with all-wheel drive, rear-axle steering, 3.5 t heavy-duty hitch (ball + pintle), trunk air compressor for air-braked trailers and trailer sway control. System 678 PS / 820 Nm.",
+    "Drivetrain": "AWD",
+    "Fuel Type": "Gasoline",
+    "Induction Type": "Turbo",
+    "Power": 678,
+    "PowerPeakRPM": "6300 - 6700",
+    "Propulsion": "Hybrid",
+    "Torque": 820,
+    "TorquePeakRPM": "2500 - 5000",
+    "Transmission": "Automatic",
+    "Value": 95260,
+    "Weight": 1959,
+    "Years": {
+        "min": 2024,
+        "max": 2026
+    },
+    "defaultPaintName1": "Mineral Green"
+}
