@@ -19,16 +19,20 @@ Maße des Vorbilds: Länge 4907, Breite 1860, Höhe 1462, Radstand 2968, Spur vo
 D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 | Merkmal | Stand | Status |
 |---|---|---|
-| Radstand, Länge, Breite | Wie F11, auf 1 bis 2 cm genau | Vorschlag |
+| Radstand, Länge | Wie F11, auf 1 bis 2 cm genau | Vorschlag |
+| Spur | Etwas breiter als beim F11 | fest |
+| Spur: Maß | Vorn 1630, hinten 1650 mm (+30 / +24) | Vorschlag |
+| Breite | Türen wie F11 (1860), an den hinteren Radläufen rund 1945 mm. Grund: 1650 Spur + 285 Reifen = 1935 mm über die Reifen | Vorschlag |
 | Höhe | 1450 mm, also etwas tiefer | Vorschlag |
 | Haltung | Lange Haube, kurzer Überhang vorn, Kabine weit hinten | Vorschlag |
-| Radhäuser | Serienbreite oder ausgestellt? | offen |
+| Radläufe | Weich ausgestellt, hinten stärker als vorn, ohne aufgesetzte Verbreiterungen | Vorschlag |
 
 ## 2 Front
 | Merkmal | Stand | Status |
 |---|---|---|
 | Scheinwerfer: Umriss | Schmal und lang gezogen | Vorschlag |
-| Scheinwerfer: Tagfahrlicht | Eckige Ringe (wie LED-Version des LCI), L-Form oder eigene Signatur? | offen |
+| Scheinwerfer: Tagfahrlicht | Runde Ringe wie beim F11 LCI | fest |
+| Scheinwerfer: Blinker | Eine Linie, wie beim F11 LCI | fest |
 | Scheinwerfer: Innenleben | Getrennte Linsen, Lichtleiter, dunkles Gehäuse, eigenes Klarglas | Vorschlag |
 | Grill | Zweigeteilt wie das Vorbild oder eigene Form? Rahmen Chrom oder schwarz? | offen |
 | Stoßfänger | Drei Lufteinlässe | Vorschlag |
@@ -43,16 +47,21 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 | Charakterlinie | Eine durchgehende Linie durch die Türgriffe | Vorschlag |
 | Seitenfenster | Knick am hinteren Ende wie beim Vorbild? | offen |
 | Fensterrahmen, Dachreling | Chrom, Alu oder schwarz? | offen |
-| Felgen | 20 Zoll, feine Vielspeichen, vorn 255/35, hinten 285/30 | Vorschlag |
+| Felgen | Feine Vielspeichen, Alpina-typisch | fest |
+| Mischbereifung | Ja, hinten breiter als vorn | fest |
+| Felgen- und Reifenmaß | 20 Zoll, vorn 255/35, hinten 285/30 | Vorschlag |
+| Felgen: Ausführung | 20 Speichen, Silber oder dunkel? | offen |
 
 ## 4 Heck
 | Merkmal | Stand | Status |
 |---|---|---|
 | Rückleuchten: Umriss | Flach, über die Kante in die Seite gezogen | Vorschlag |
 | Rückleuchten: Lichtgrafik | L-Form oder eigene Signatur? Durchgehendes Band über die Klappe? | offen |
-| Blinker | Lauflicht ja oder nein? | offen |
+| Blinker vorn und hinten | Lauflicht ja oder nein? | offen |
 | Dachkante | Flach auslaufend mit dezenter Spoilerlippe | Vorschlag |
-| Endrohre | Vier, paarweise links und rechts, im Diffusor | Vorschlag |
+| Diffusor | Deutlich ausgeprägt, ähnlich aktuellem M5 oder M3 Touring | fest |
+| Diffusor: Ausführung | Schwarz glänzend, senkrechte Finnen, seitlich hochgezogen | Vorschlag |
+| Endrohre | Vier, paarweise links und rechts, im Diffusor; rund (M) oder oval (Alpina)? | offen |
 | Heckscheibe | Einzeln zu öffnen wie beim Vorbild? | offen |
 
 ## 5 Farbe und Innenraum
