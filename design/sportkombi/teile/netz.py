@@ -49,6 +49,9 @@ def mesh(name,o=LEV['A'],rim=True,back=False):
             if name in(('fender','bumper_front') if x>1000 else('quarter','bumper_rear')):
                 for d in(10,16,22):
                     t=np.radians(np.linspace(-25,205,150));c=h.uv(np.stack([x+(a+d)*np.cos(t),z+(b+d*b/a)*np.sin(t)],1),(0,2),lambda Q:(Q[:,1]>560)&(Q[:,2]<900));cr.append(c)
+    if name.startswith('door'):      # rings round the grip hollow
+        x,z=GRIFFE[name=='door_rear'];t=np.linspace(0,2*np.pi,90)
+        for e in(1.02,.8,.58,.34):cr.append(glatt_uv(np.stack([x+104*e*np.cos(t),z+33*e*np.sin(t)],1),h))
     rings=[]
     for r in[p.exterior]+list(p.interiors):
         c=np.array(LineString(r.coords).segmentize(6).coords)[:-1]

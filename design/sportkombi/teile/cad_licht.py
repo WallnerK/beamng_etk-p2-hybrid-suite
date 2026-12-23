@@ -5,7 +5,7 @@ from cad import conv,p3,path,f1
 PJ=cad.PJ
 from shapely.ops import unary_union
 ANBAU=('grille_frame','grille_slats','intake_middle','intake_side','vent_frame','vent_back','diffuser','tailpipes')
-SCH=[f'window_{a}_{b}' for a in('front','rear','quarter') for b in('frame','glass')]+['window_rear_glass_small'];GANZ=['windscreen','rear_window'];RAD_=[f'{a}_{b}' for b in('front','rear') for a in('tyre','rim','brake','arch_liner')]
+SCH=[f'window_{a}_{b}' for a in('front','rear','quarter') for b in('frame','glass')]+['window_rear_glass_small'];GANZ=['windscreen','rear_window','plate_front','plate_rear','high_brake_light','fuel_flap_line','antenna'];KIT=['front_lip','side_sill','roof_spoiler','roof_rail','mirror_housing','mirror_base','mirror_glass','handle_front','handle_rear','stripe_side','stripe_corner','stripe_rear'];RAD_=[f'{a}_{b}' for b in('front','rear') for a in('tyre','rim','brake','arch_liner')]
 def lage(u,v,d):
     A,B=np.meshgrid(u,v,indexing='ij');q=np.stack([A.ravel(),B.ravel()],1);return conv(tief(q,d)).reshape(A.shape+(3,)).transpose(1,0,2)[:,::-1]
 def teil(n,titel,pg,d,dicke,look,farbe,stoff,wozu,schale='',loch='',innen=None,wand=None):
@@ -93,11 +93,11 @@ def bauen():
     i=weich(UV('ind'),30,1);teil('taillight_indicator','Blinker hinten rechts',ST(i[2:-1]+[0,-1],7),10,6,R_,'#f0a23a',PC,'Indicator line')
     teil('taillight_brake','Bremslicht rechts',ST(i[2:-1]+[0,-18],13),13,6,R_,'#ff2a1e',PC,'Brake light; the game model divides it into small prisms')
     teil('taillight_reverse','Rückfahrlicht rechts',ST(weich(UV('rev'),30,1)[1:-1],14),13,6,RI,'#f4f4f4',PC,'Reversing light; the game model divides it into small prisms')
-    n0=['hood','fender','door_front','door_rear','quarter','roof','tailgate','bumper_front','bumper_rear'];lp=sorted(p.name[:-9] for p in PJ.glob('*light_*.part.txt'))+[x for x in(*ANBAU,*SCH,*GANZ,*RAD_) if (PJ/f'{x}.part.txt').exists()];asm(n0,lp)
+    n0=['hood','fender','door_front','door_rear','quarter','roof','tailgate','bumper_front','bumper_rear'];lp=sorted(p.name[:-9] for p in PJ.glob('*light_*.part.txt') if p.name!='high_brake_light.part.txt')+[x for x in(*ANBAU,*SCH,*GANZ,*RAD_,*KIT) if (PJ/f'{x}.part.txt').exists()];asm(n0,lp)
 def asm(ns,lp):
     U=[]
     for n in ns:U+=[(n+'_right',n,''),(n+'_left',n,', mirror: yz')] if n.startswith('bumper') else [(n if n in('hood','roof','tailgate') else n+'_right',n,'')]
-    for n in lp:U+=[(n,n,'')] if n in GANZ else [(n+'_right',n,''),(n+'_left',n,', mirror: yz')] if not n.startswith(('vent','window')) else [(n+'_right',n,'')]      # the side panels are there on the right only, so is the vent
+    for n in lp:U+=[(n,n,'')] if n in GANZ else [(n+'_right',n,''),(n+'_left',n,', mirror: yz')] if not n.startswith(('vent','window','mirror','handle','stripe_side','side_sill')) else [(n+'_right',n,'')]      # the side panels are there on the right only, so are the vent, mirror, handles, sill and side stripe
     (PJ/'main.asm.txt').write_text('partdown 2\nassembly "Sportkombi Karosserieteile" {\n'+''.join(f'  use {u} = part("{n}.part"{m})\n' for u,n,m in U)+''.join(f'  joint {u}_place = fixed(world, {u}.origin_frame, same_way: true)\n' for u,n,m in U)+'}\n')
 def ringe():
     o=[]

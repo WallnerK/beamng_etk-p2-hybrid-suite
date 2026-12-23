@@ -66,11 +66,16 @@ def scheibenflaeche(cache='frontscheibe.npz'):
         for _ in range(32):m=(lo+hi)/2;s=F.green(A,B,m)-.004*np.maximum(1016-m,0)**2<0;lo=np.where(s,m,lo);hi=np.where(s,hi,m)
         Z=gaussian_filter(lo,(1.2,1.2));np.savez(TMP/cache,Z=Z)
     A,B=np.meshgrid(x,l,indexing='ij');f=Fam(x,l,np.stack([A,B,Z],-1),False);f.sgn=1;f.sgn=np.sign(f.normal(np.array([[2000.,100.]]))[0,2]);return f
+def buendig(f,rand_):        # lets the glass meet the pillar at one level
+    c=np.array(rand_.exterior.segmentize(8).coords);A=f(c);N=f.normal(c);Q=h(np.array(quarter.exterior.segmentize(4).coords));d,i=cKDTree(Q).query(A);m=d<12;e=((Q[i]-A)*N).sum(1)[m]/N[m][:,2];p=c[m]
+    a,b=np.meshgrid(f.u,f.v,indexing='ij');q=np.stack([a.ravel(),b.ravel()],1);D=np.linalg.norm(q[:,None]-p[None],axis=2);w=np.exp(-(D/14)**2)+1e-9/(D+1)**2;z=(w*e).sum(1)/w.sum(1)*(1-_ss((D.min(1)-6)/130))
+    P_=f.P.copy();P_[...,2]+=gf(gf(z.reshape(a.shape),1.2,axis=0),1.2,axis=1);r=Fam(f.u,f.v,P_,False);r.sgn=f.sgn;return r
 fs_=scheibenflaeche()
 _p=h(ws)[:,:2];_p=_p[_p[:,0]<2193]
 UK=smooth([(0,2430),(200,2417),(400,2376),(560,2314),(660,2256),(733,2198)]);UK=np.c_[UK[:,1],UK[:,0]]          # lower edge, about 50 mm behind the hood
 _w=np.r_[UK,_p,wx[::-1][wx[::-1][:,1]<_p[-1,1]-2]];_w[-1]=(1508,0)
 front_=poly(_w,G,(1,0))
+for _ in range(3):fs_=buendig(fs_,front_)
 halb=lambda p,a,m:big(p.intersection(box(*((-1e4,m,1e4,1e4) if a==1 else (m,-1e4,1e4,1e4)))))
 def spiegeln(p,a):return big(p.union(affinity.scale(p,1 if a==1 else -1,-1 if a==1 else 1,origin=(0,0))).buffer(.05))
 def kern(p,a,b,r):return halb(weg(spiegeln(p,a).buffer(-b),r),a,0)      # glass inside the black border
@@ -98,8 +103,11 @@ def radhaus():
     for (ax,az,ra,rb),li in zip(RAD,INNEN):
         t=np.radians(np.linspace(-20.5,200.5,41));c=arc(ax,az,ra,rb,-20.5,200.5,41);p=h.raw(c);p[:,1]-=1.5
         up=_ss((np.sin(t)-.55)/.4);rows=[]
-        for dl,dr in((9.5,.5),(10,11),(16,16+50*up),(44,16+72*up),(None,16+72*up)):
-            r=1+np.broadcast_to(dr,t.shape)/ra;l=p[:,1]-dl if dl is not None else 0*t+li;z_=az+rb*r*np.sin(t);rows.append(np.stack([ax+ra*r*np.cos(t),l,np.maximum(z_,np.where((ax==0)&(np.cos(t)<0),246.,204.) if dl is not None and dl<16 else 262.)],1))      # the inner part ends higher, out of sight
+        for dl,dr in((5,2.5),(6,11),(6.5,14+22*up),(8,15+44*up),(11,16+62*up),(24,16+76*up),(None,16+76*up)):      # straight up behind the skin, so the body and not the liner limits the travel
+            r=1+np.broadcast_to(dr,t.shape)/ra;l=p[:,1]-dl if dl is not None else 0*t+li
+            if dl is not None:
+                q_=np.stack([ax+ra*r*np.cos(t),np.maximum(az+rb*r*np.sin(t),215)],1);l=np.minimum(l,h.raw(h.uv(q_,(0,2),lambda Q:(Q[:,1]>560)&(Q[:,2]<900)))[:,1]-4)
+            z_=az+rb*r*np.sin(t);rows.append(np.stack([ax+ra*r*np.cos(t),l,np.maximum(z_,np.where((ax==0)&(np.cos(t)<0),246.,204.) if dl is not None and dl<16 else 262.)],1))      # the inner part ends higher, out of sight
         G_=np.stack(rows,1);a=np.gradient(G_,axis=0);b=np.gradient(G_,axis=1);n=np.cross(a,b);n/=np.linalg.norm(n,axis=-1,keepdims=True)+1e-9;s=np.sign(((np.array([ax,0,az])-G_)*n)[:,-1].sum());k.gitter(G_,'gehaeuse',s)
         w=G_[:,-1];o=np.array([ax,li,az]);T=np.stack([np.broadcast_to(o,w[1:].shape),w[:-1],w[1:]],1);k.add(T,np.broadcast_to([0.,1,0],T.shape).copy(),'gehaeuse')
     # floor: flat, 215 mm above the ground, kept clear of the wheels

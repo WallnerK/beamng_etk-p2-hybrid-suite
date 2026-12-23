@@ -41,19 +41,22 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 | Scheinwerfer: Innenleben | Zwei Linsen (außen Abblend-, innen Fernlicht) in dunklem Gehäuse mit Klarglas; so im Modell | Vorschlag |
 | Grill | Zweigeteilt wie das Vorbild, Rahmen Chrom, elf dunkle senkrechte Stäbe, kein Logo; so im Modell | Vorschlag |
 | Stoßfänger | Drei Lufteinlässe mit je vier schmalen dunklen Lamellen; so im Modell | Vorschlag |
-| Frontlippe | Tief, durchgehend, Alpina-ähnlich | Vorschlag |
+| Frontlippe | Tief, durchgehend, Alpina-ähnlich; so im Modell, dazu passende Schweller | Vorschlag |
 | Motorhaube | Zwei Sicken, die auf den Grill zulaufen | Vorschlag |
 
 ## 3 Seite
 | Merkmal | Stand | Status |
 |---|---|---|
 | Zierstreifen | Ja | fest |
-| Zierstreifen: Ausführung | Farbe (Gold, Silber, Ton in Ton), Lage, Muster | offen |
+| Zierstreifen: Farbe | Silber, vom Nutzer entschieden | fest |
+| Zierstreifen: Lage, Muster | Tief an der Seite, nach hinten leicht steigend, über den hinteren Stoßfänger weitergeführt, vorn keiner; breite Linie (7 mm) zwischen zwei feinen (2,6 mm); so im Modell | Vorschlag |
 | Charakterlinie | Eine durchgehende Linie durch die Türgriffe | Vorschlag |
 | Seitenfenster | Knick am hinteren Ende wie beim Vorbild? | offen |
 | Fensterrahmen | Schwarz, seidenmatt; so im Modell | Vorschlag |
 | Scheiben | Leicht getönt; so im Modell | Vorschlag |
-| Dachreling | Chrom, Alu oder schwarz? | offen |
+| Dachreling | Schwarz; so im Modell | Vorschlag |
+| Außenspiegel | Wagenfarbe, unten schwarz, Blinkerlinie; so im Modell | Vorschlag |
+| Türgriffe | Bügel in Wagenfarbe mit schmaler Chromlinie, Griffmulde; so im Modell | Vorschlag |
 | Felgen | Feine Vielspeichen, Alpina-typisch | fest |
 | Mischbereifung | Ja, hinten breiter als vorn | fest |
 | Felgen- und Reifenmaß | 20 Zoll, vorn 8,5J mit 255/35, hinten 10J mit 285/30; so im Modell | Vorschlag |
@@ -69,7 +72,7 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 | Rückleuchten: Ausführung | Zwei schmale L-Bögen, in der Heckklappe als zwei Balken weitergeführt; so im Modell | Vorschlag |
 | Rückleuchten: Glas | Klassisch rot wie beim F11, auch ausgeschaltet; klare Fenster für Blinker und Rückfahrlicht; vom Nutzer entschieden | fest |
 | Blinker vorn und hinten | Lauflicht | Vorschlag |
-| Dachkante | Flach auslaufend mit dezenter Spoilerlippe | Vorschlag |
+| Dachkante | Flach auslaufend mit dezentem Spoiler, drittes Bremslicht in der Kante; so im Modell | Vorschlag |
 | Diffusor | Deutlich ausgeprägt, ähnlich aktuellem M5 oder M3 Touring | fest |
 | Diffusor: Ausführung | Schwarz, sechs senkrechte Finnen, seitlich hochgezogen, je eine Öffnung für zwei Endrohre; Finnen bleiben wie im Modell, vom Nutzer entschieden | fest |
 | Endrohre | Doppelflutig und oval nach Vorbild des 550d, links und rechts, also vier Rohre | fest |

@@ -1,7 +1,7 @@
 """licht.py : head and tail lamps (right side) as ordered game meshes, fitted to the panel outlines. Every light function has its own material, so each can glow on its own.
 Lamp space: (u,v) of the body surface in mm plus depth d behind the skin."""
 from netz import *
-MAT=['glas','rotglas','gehaeuse','blende','satin','tagfahrlicht','abblendlicht','fernlicht','blinker','ruecklicht','bremslicht','rueckfahrlicht','reflektor','chrom','gitter','edelstahl','scheibe','scheibe_dunkel','felge','reifen','bremsscheibe','sattel','rahmen']
+MAT=['glas','rotglas','gehaeuse','blende','satin','tagfahrlicht','abblendlicht','fernlicht','blinker','ruecklicht','bremslicht','rueckfahrlicht','reflektor','chrom','gitter','edelstahl','scheibe','scheibe_dunkel','felge','reifen','bremsscheibe','sattel','rahmen','lack','spiegelglas','schild','zierstreifen','bremslicht_oben','fuge','innen']
 def nrm(q):                 # skin normal, evened out across the shoulder edge
     q=np.asarray(q,float).reshape(-1,2);o=0
     for e in((0,0),(9,0),(-9,0),(0,9),(0,-9)):o=o+h.rawn(np.c_[q[:,0]+e[0],np.clip(q[:,1]+e[1],h.v[0],h.v[-1])])

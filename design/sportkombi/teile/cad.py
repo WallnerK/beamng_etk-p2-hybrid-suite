@@ -1,5 +1,6 @@
 """cad.py panel... : 3D Builds source of each panel, from the same surface and outlines as the game mesh. x = -L (right side), y = 1484-X, z = Z"""
 from teile import *
+h.post=lippe          # the grip hollows are only in the game mesh
 PJ=Path(__file__).parent
 NAME=dict(hood='Motorhaube',fender='Kotflügel rechts',door_front='Vordertür rechts',door_rear='Hintertür rechts',quarter='Seitenwand rechts',roof='Dach',tailgate='Heckklappe',bumper_front='Stoßfänger vorn',bumper_rear='Stoßfänger hinten')
 WHAT=dict(hood='Shut line: nose, headlamps, fenders and windscreen',fender='Wheel arch, bumper seam, headlamp, hood gap, door gap and side vent',door_front='Door gaps, sill and window line',door_rear='Door gaps, sill and window line',quarter='Sill, rear door gap, wheel arch, bumper seam, tail lamp, tailgate, windows, roof and windscreen pillar',roof='Windscreen, roof joints and tailgate',tailgate='Outer gap; the holes are the rear window and the tail lamps',bumper_front='Hood gap, headlamp, seam, wheel arch; the holes are grille and intakes',bumper_rear='Wheel arch, seam, tail lamp, tailgate gap and diffuser opening')

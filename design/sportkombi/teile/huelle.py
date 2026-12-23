@@ -51,13 +51,13 @@ class Fam:
     def __call__(k,q,side=None):
         o=k.raw(q,side)
         if k.post is None:return o
-        w=k.post(o);m=w>0
+        w=k.post(o);m=w!=0
         if m.any():o[m]+=w[m,None]*k.rawn(np.asarray(q,float)[m],None if side is None else np.broadcast_to(side,len(m))[m])
         return o
     def normal(k,q,side=None):
         n=k.rawn(q,side)
         if k.post is None:return n
-        q=np.asarray(q,float);m=k.post(k.raw(q,side))>0
+        q=np.asarray(q,float);m=k.post(k.raw(q,side))!=0
         if m.any():
             sd=(np.where(q[:,1]>=0,1,-1) if side is None else np.broadcast_to(side,len(q)))[m];a=k(q[m]+[.4,0],sd)-k(q[m]-[.4,0],sd);b=k(q[m]+[0,.4],sd)-k(q[m]-[0,.4],sd);c=np.cross(a,b);c/=np.linalg.norm(c,axis=1,keepdims=True)+1e-12;n[m]=c*np.sign((c*n[m]).sum(1))[:,None]
         return n
@@ -104,6 +104,12 @@ def bogen(p):
     return np.where((p[:,1]>560)&(p[:,2]>150),d,1e3)
 def lippe(p):               # raised lip round the wheel arches: 6 mm high, 10 mm wide, 12 mm run-out
     t=np.clip((22-bogen(p))/12,0,1);return 6*t*t*(3-2*t)
+GRIFFE=((1355.,872.),(350.,884.))      # grip hollows behind the door handles, just below the shoulder line
+def mulden(p):
+    d=0
+    for x,z in GRIFFE:d=d+20*np.clip(1-((p[:,0]-x)/104)**2-((p[:,2]-z)/33)**2,0,1)**2
+    return np.where(p[:,1]>700,d,0.)
+def relief(p):return lippe(p)-mulden(p)
 def _d(x,k):                # k-th derivative on an uneven grid, k+1 neighbours
     import scipy.sparse as sp;n=len(x);from math import factorial as f;R,C,V=[],[],[]
     for i in range(n-k):
@@ -151,7 +157,7 @@ def huelle(cache='huelle.npz'):
         n=F.normal(P[:,185]);P=P+(2.5*lift[:,None]*np.clip(1-np.abs(v)/45,0,1)[None]**2)[...,None]*n[:,None]
         P0=P;w=np.clip((np.abs(v)-24)/40,0,1)[None,:,None];P=np.concatenate([glatt(glatt(P[:,:186],1,2.6),0,1.6),glatt(glatt(P[:,185:],1,2.6),0,1.6)[:,1:]],1) ;P=P0+(P-P0)*w*w*(3-2*w) # evens out the jumps in curvature between the measured heights, keeps the crease
         P=mittig(mittig(aufbau(P,s,v)),True);np.savez(TMP/cache,P=P,v=v)
-    f=Fam(s,v,P,True);q=f.uv([[1500,900,700]]);f.sgn=1;f.sgn=np.sign(f.normal(q)[0,1]);f.post=lippe;return f
+    f=Fam(s,v,P,True);q=f.uv([[1500,900,700]]);f.sgn=1;f.sgn=np.sign(f.normal(q)[0,1]);f.post=relief;return f
 TAFEL=(300.,752.,884.)      # number plate pocket: half width at its upper edge, lower and upper edge
 def tafel(l,z):             # depth of the pocket: smooth at its rounded corners because it is one distance to one outline
     m=(TAFEL[1]+TAFEL[2])/2;hz=(TAFEL[2]-TAFEL[1])/2;w=TAFEL[0]-.15*(880-z);R=30.;a,b=np.abs(l)-w+R,np.abs(z-m)-hz+R
@@ -212,3 +218,6 @@ def haubenflaeche(cache='haube.npz'):
         for _ in range(32):m=(lo+hi)/2;s=F.lower(A,B,m)<0;lo=np.where(s,m,lo);hi=np.where(s,hi,m)
         R.append(lo)
     F.hood=hood;Z=nase_ruhig(R[0],x,l);G=gaussian_filter((R[1]-R[0])/6,(1.5,1));np.savez(TMP/cache,Z=Z,G=G);return Haube(x,l,Z,G)
+def glatt_uv(p,h=None):
+    """points of a side view (x,z) on the door skin, found on the plain surface without the grip hollows; stays on the side below the shoulder line"""
+    h=h or huelle();z=h.post;h.post=None;m=h.Q[:,1]>700;u=h.uv(np.asarray(p,float),(0,2),lambda Q:(h.q[:,1]<-1)&(Q[:,1]>700));h.post=z;return u
