@@ -65,7 +65,9 @@ def path(c):
         o.append('spline(['+', '.join(f'[{f1(x)}, {f1(y)}]' for x,y in q[1:])+'])')
     return 'path('+', '.join(o)+')'
 def write(n):
-    f,p,_=P[n];GR=conv(grid(n));z=np.array(AX[n],float);z=conv(z)-conv(np.zeros(3));z/=np.linalg.norm(z);x=np.array([1.,0,0]) if n in('hood','roof','tailgate') else np.cross([0,0,1],z);x/=np.linalg.norm(x);y=np.cross(z,x)
+    f,p,_=P[n];GR=conv(grid(n))
+    if n=='quarter':k=int(np.argmin(np.linalg.norm(np.diff(GR,axis=0),axis=2).max(1)));GR=np.delete(GR,k+1,0)      # a doubled row at the shoulder stops the folded edge from building here
+    z=np.array(AX[n],float);z=conv(z)-conv(np.zeros(3));z/=np.linalg.norm(z);x=np.array([1.,0,0]) if n in('hood','roof','tailgate') else np.cross([0,0,1],z);x/=np.linalg.norm(x);y=np.cross(z,x)
     a_,b_=GR.shape[0]//2,GR.shape[1]//2
     if np.cross(GR[a_,-1]-GR[a_,0],GR[-1,b_]-GR[0,b_])@z<0:GR=GR[:,::-1]
     sym=n in('hood','roof','tailgate');half=n.startswith('bumper');pr=lambda q:np.stack([q@x,q@y],1)
@@ -118,7 +120,7 @@ part "{NAME[n]}{" (rechte Hälfte)" if n.startswith("bumper") else ""}" {{
   param sheet: length = 1.5 in 0.8..3 "Blechstärke"
   param fold: length = {FOLD.get(n,10)} in 3..12 "Tiefe der umgelegten Kante"
 
-  // Curves across the panel.{' A doubled curve is a crisp edge.' if n in('hood',) or (f.cr and p.bounds[1]<0<p.bounds[3]) else ''}
+  // Curves across the panel.{' A doubled curve is a crisp edge.' if n in('hood',) or (f.cr and n!='quarter' and p.bounds[1]<0<p.bounds[3]) else ''}
   let rows = [
 {rows}
   ]

@@ -5,9 +5,9 @@ part "Linse Fernlicht rechts" {
   made by injection_mold
 
   // Projector lens
-  // The half section turns about the lamp's own axis, which points straight ahead
-  frame axis_frame = place(origin: [-651.68, -2150.72, 703.35], z: [1, 0, 0], x: [0, 0, 1])
-  sketch half_section on axis_frame { half = polygon([[0.0, -9.0], [3.4, -9.1], [7.1, -9.4], [10.6, -10.0], [14.0, -10.8], [17.1, -11.8], [19.9, -13.0], [22.4, -14.4], [24.5, -16.0], [26.2, -17.6], [27.4, -19.3], [28.1, -21.2], [28.4, -23.0], [28.4, -28.0], [0.0, -28.0]]) }
+  // The half section turns about the lamp's own axis, which points ahead and slightly outwards
+  frame axis_frame = place(origin: [-648.00, -2160.46, 702.00], z: [0.98384, -0.17903, 0], x: [0, 0, 1])
+  sketch half_section on axis_frame { half = polygon([[0.0, -9.0], [3.2, -9.1], [6.7, -9.4], [10.1, -10.0], [13.3, -10.8], [16.3, -11.8], [19.0, -13.0], [21.4, -14.4], [23.4, -16.0], [25.0, -17.6], [26.1, -19.3], [26.8, -21.2], [27.1, -23.0], [27.1, -28.0], [0.0, -28.0]]) }
   body = revolve(half_section, axis: y)
 
   // Car axes: middle of the wheelbase, on the ground, nose toward the front

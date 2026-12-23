@@ -8,6 +8,7 @@ R=lambda q:q[::-1]
 from shapely import affinity,box
 big=lambda p:max(getattr(p,'geoms',[p]),key=lambda q:q.area)
 def poly(c,gap=G,mid=None):
+    if mid is not None:c=np.array(c,float);c[np.abs(c[:,mid[0]]-mid[1])<4,mid[0]]=mid[1]      # ends exactly on the centre line
     p=big(Polygon(c).buffer(0))
     if mid is not None:          # symmetric panel: gap everywhere but on the centre line
         a,m=mid;M=affinity.scale(p.buffer(.01),-1 if a==0 else 1,-1 if a==1 else 1,origin=(m,m));p=big(p.buffer(.01).union(M))
@@ -34,7 +35,7 @@ HL=smooth(np.c_[gapx,gapl],1);A0=(2329,692)
 lampf=np.array([(3545,710),(3614,644),(3672,552)],float);front=smooth([(3672,552),(3695,480),(3718,380),(3736,240),(3744,100),(3745,0)])
 nase=smooth([(3490,738),(3548,708),(3614,646),(3672,552)])
 # --- fender
-top=Hp(cat([(2329,694)],HL,[(3494,738)]),1);la=W['lamp'];lampup=H3(la[:6]);fs=W['fseam'][::-1]
+top=Hp(cat([(2329,694)],HL,[(3494,738)]),1);la=W['lamp'].copy();la[13:18,1:]=[(604,642.6),(687,640.8),(717,642.3),(755,647.3),(793,656.8)];lampup=H3(la[:6]);fs=W['fseam'][::-1]
 _s=h(Hx([(3160.5,655),(3195,655),(3230,655.5)]))[[0,-1]];seam=H3([tuple(_s[0]),tuple(_s[1]),(3294,910,659),(3330,897,668),(3342,888,690),(3341,878,722)])
 tip=h.uv(np.r_[la[21:],la[:1]])
 ap=h.uv(np.linspace([2239,868,952],[2329,694,1010],14))
@@ -82,11 +83,13 @@ nose=h.uv(front,(0,1),lambda Q:(Q[:,0]>3400)&(Q[:,2]>700))
 bumper_f=poly(cat(fb,af,seam,lampdn,lampin,H3(la[6:9][::-1])[-1:],nose),G,(0,0))
 import json
 kid=smooth(np.array([(30,738),(40,756),(80,765),(200,766),(310,756),(358,744),(372,722),(368,682),(350,632),(318,594),(270,574),(190,566),(90,567),(46,578),(32,612),(30,738)],float),2)
-mid=[(-60,296),(318,300),(352,424),(-60,436)];sid=smooth([(560,300),(740,306),(885,335),(905,372),(880,430),(700,444),(410,434),(392,415),(380,320),(395,302),(560,300)],2)
+def rund(p,r):return np.array(Polygon(p).buffer(-r).buffer(2*r).buffer(-r).exterior.coords)[::-1]
+_s=smooth([(420,301),(560,301.5),(700,305),(800,314),(870,333),(904,374),(872,424),(800,438),(700,442),(550,439),(420,435)]);sid=rund(np.r_[[(384,435),(376,301)],_s],9)
+mid=rund([(-60,297),(320,300),(350,427),(-60,435)],9)
 def sz(p):   # arc position + height -> uv
     p=np.array(p,float);P=np.stack([np.interp(np.abs(p[:,0]),F.S_,F.PC[:,0]),np.interp(np.abs(p[:,0]),F.S_,F.PC[:,1])],1);n=np.stack([np.interp(np.abs(p[:,0]),F.S_,F.NO[:,i]) for i in(0,1)],1);I=F.INS(np.abs(p[:,0]),p[:,1])
     q=F.snap(np.c_[P-n*I[:,None],p[:,1]],n=4);q[:,1]=np.abs(q[:,1]);u=h.uv(q);u[p[:,0]<0,0]=-20;return u
-holes_f=[Polygon(sz(kid)).buffer(1),Polygon(sz([(-10,297),(318,300),(352,424),(-10,435)])).buffer(1),Polygon(sz(sid)).buffer(1)]
+holes_f=[Polygon(sz(kid)).buffer(1),Polygon(sz(np.array(Polygon(mid).intersection(box(-10,0,900,900)).exterior.segmentize(6).coords))).buffer(1),Polygon(sz(dicht(sid,6.))).buffer(1)]
 s=np.linspace(4620,SL,70);zb=np.interp(s,[4100,4900,5100,5400,5700,SL],[196,250,275,320,330,330])
 rb=h.uv(np.stack([np.interp(s,F.S_,F.PC[:,0]),np.interp(s,F.S_,F.PC[:,1]),zb],1),(0,1,2),lambda Q:(Q[:,2]<420)&(Q[:,0]<200))
 ar=arc(0,328,396,374,128,194.2);rb=rb[rb[:,0]>ar[-1,0]+2]

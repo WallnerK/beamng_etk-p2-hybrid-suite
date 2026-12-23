@@ -39,8 +39,8 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 | Scheinwerfer: Blinker | Eine Linie, wie beim F11 LCI | fest |
 | Scheinwerfer: Lage der Blinkerlinie | Oben über beiden Ringen, durchgehend | Vorschlag |
 | Scheinwerfer: Innenleben | Zwei Linsen (außen Abblend-, innen Fernlicht) in dunklem Gehäuse mit Klarglas; so im Modell | Vorschlag |
-| Grill | Zweigeteilt wie das Vorbild oder eigene Form? Rahmen Chrom oder schwarz? | offen |
-| Stoßfänger | Drei Lufteinlässe | Vorschlag |
+| Grill | Zweigeteilt wie das Vorbild, Rahmen Chrom, elf dunkle senkrechte Stäbe, kein Logo; so im Modell | Vorschlag |
+| Stoßfänger | Drei Lufteinlässe mit je vier schmalen dunklen Lamellen; so im Modell | Vorschlag |
 | Frontlippe | Tief, durchgehend, Alpina-ähnlich | Vorschlag |
 | Motorhaube | Zwei Sicken, die auf den Grill zulaufen | Vorschlag |
 
@@ -62,11 +62,12 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 |---|---|---|
 | Rückleuchten: Umriss | Flach, über die Kante in die Seite gezogen | Vorschlag |
 | Rückleuchten: Lichtgrafik | L-Form wie beim F11 | fest |
-| Rückleuchten: Ausführung | Zwei schmale L-Bögen, in der Heckklappe als zwei Balken weitergeführt; dunkelrotes Rauchglas; so im Modell | Vorschlag |
+| Rückleuchten: Ausführung | Zwei schmale L-Bögen, in der Heckklappe als zwei Balken weitergeführt; so im Modell | Vorschlag |
+| Rückleuchten: Glas | Klassisch rot wie beim F11, auch ausgeschaltet; klare Fenster für Blinker und Rückfahrlicht; vom Nutzer entschieden | fest |
 | Blinker vorn und hinten | Lauflicht | Vorschlag |
 | Dachkante | Flach auslaufend mit dezenter Spoilerlippe | Vorschlag |
 | Diffusor | Deutlich ausgeprägt, ähnlich aktuellem M5 oder M3 Touring | fest |
-| Diffusor: Ausführung | Schwarz glänzend, senkrechte Finnen, seitlich hochgezogen | Vorschlag |
+| Diffusor: Ausführung | Schwarz, sechs senkrechte Finnen, seitlich hochgezogen, je eine Öffnung für zwei Endrohre; so im Modell | Vorschlag |
 | Endrohre | Doppelflutig und oval nach Vorbild des 550d, links und rechts, also vier Rohre | fest |
 | Heckscheibe | Einzeln zu öffnen wie beim Vorbild? | offen |
 

@@ -5,9 +5,9 @@ part "Tagfahrlichtring Abblendlicht rechts" {
   made by injection_mold
 
   // Daytime running light: round ring
-  // The half section turns about the lamp's own axis, which points straight ahead
-  frame axis_frame = place(origin: [-772.44, -1999.52, 712.83], z: [1, 0, 0], x: [0, 0, 1])
-  sketch half_section on axis_frame { half = polygon([[49.4, -3.0], [49.3, -2.2], [49.0, -1.5], [48.6, -0.9], [48.0, -0.4], [47.3, -0.1], [46.6, 0.0], [45.9, -0.1], [45.2, -0.4], [44.6, -0.9], [44.2, -1.5], [43.9, -2.2], [43.8, -3.0], [43.8, -6.0], [49.4, -6.0]]) }
+  // The half section turns about the lamp's own axis, which points ahead and slightly outwards
+  frame axis_frame = place(origin: [-752.00, -2060.03, 713.00], z: [0.93937, -0.34290, 0], x: [0, 0, 1])
+  sketch half_section on axis_frame { half = polygon([[43.4, -3.0], [43.3, -2.2], [43.0, -1.5], [42.6, -0.9], [42.0, -0.4], [41.3, -0.1], [40.6, 0.0], [39.9, -0.1], [39.2, -0.4], [38.6, -0.9], [38.2, -1.5], [37.9, -2.2], [37.8, -3.0], [37.8, -6.0], [43.4, -6.0]]) }
   body = revolve(half_section, axis: y)
 
   // Car axes: middle of the wheelbase, on the ground, nose toward the front

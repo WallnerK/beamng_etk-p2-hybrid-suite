@@ -5,9 +5,9 @@ part "Lampentopf Fernlicht rechts" {
   made by injection_mold
 
   // Barrel with the stepped dark throat
-  // The half section turns about the lamp's own axis, which points straight ahead
-  frame axis_frame = place(origin: [-651.68, -2150.72, 703.35], z: [1, 0, 0], x: [0, 0, 1])
-  sketch half_section on axis_frame { half = polygon([[46.2, -5.0], [47.6, -7.0], [47.6, -23.0], [47.0, -24.0], [47.0, -90.0], [44.5, -90.0], [44.5, -42.0], [30.1, -42.0], [30.1, -20.0], [31.8, -20.0], [31.8, -34.0], [34.0, -20.0], [37.0, -18.0], [38.5, -6.5], [46.2, -6.5]]) }
+  // The half section turns about the lamp's own axis, which points ahead and slightly outwards
+  frame axis_frame = place(origin: [-648.00, -2160.46, 702.00], z: [0.98384, -0.17903, 0], x: [0, 0, 1])
+  sketch half_section on axis_frame { half = polygon([[44.2, -5.0], [45.6, -7.0], [45.6, -23.0], [45.0, -24.0], [45.0, -90.0], [42.5, -90.0], [42.5, -42.0], [28.7, -42.0], [28.7, -20.0], [30.3, -20.0], [30.3, -34.0], [32.0, -20.0], [35.0, -18.0], [36.5, -6.5], [44.2, -6.5]]) }
   body = revolve(half_section, axis: y)
 
   // Car axes: middle of the wheelbase, on the ground, nose toward the front

@@ -1,0 +1,29 @@
+partdown 2
+part "Endrohre rechts" {
+  material "Stainless steel" (density: 0.0079 g/mm3)
+  color "#b9b7b1"
+  made by bend then weld
+
+  // Two oval tips, one beside the other
+  frame tip_1_frame = place(origin: [-464.00, 2516.33, 320.00], z: [0, 1, 0], x: [-1, 0, 0])
+  sketch tip_1_plan on tip_1_frame {
+    outside_1 = ellipse(108, 82)
+    inside_1 = ellipse(97.6, 71.6)
+    ring_1 = outside_1 - inside_1
+  }
+  tip_1 = extrude(tip_1_plan, 118, down: true)
+  frame tip_2_frame = place(origin: [-583.00, 2481.83, 320.00], z: [0, 1, 0], x: [-1, 0, 0])
+  sketch tip_2_plan on tip_2_frame {
+    outside_2 = ellipse(108, 82)
+    inside_2 = ellipse(97.6, 71.6)
+    ring_2 = outside_2 - inside_2
+  }
+  tip_2 = extrude(tip_2_plan, 118, down: true)
+  // A short web between the pipes, out of sight
+  frame web_frame = place(origin: [-523.50, 2442.33, 320.00], z: [0, 1, 0], x: [-1, 0, 0])
+  sketch web_plan on web_frame { web_shape = rect(16.0, 12) }
+  web = extrude(web_plan, 24, down: true)
+
+  // Car axes: middle of the wheelbase, on the ground, nose toward the front
+  frame origin_frame = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

@@ -32,19 +32,18 @@ def nodes(name,f,p,o):
     return U,V
 def mesh(name,o=LEV['A'],rim=True,back=False):
     f,p,_=P[name]
-    if name in('quarter','bumper_rear'):o={**o,'dreh':(4,4.),'hi':(60,36)}
+    if name in('quarter','bumper_rear'):o={**o,'dreh':(3.3,3.3),'hi':(50,30)}
+    if name=='hood':o={**o,'dreh':(3.6,3.6),'hi':(60,34)}
     if back:p=p.buffer(5)       # dark strip behind the shut lines, only for the pictures
     U,V=nodes(name,f,p,o);near=.42*o['lo'][1]+(4 if name!='tailgate' else 1);cr=[]
     if name=='tailgate':V=V[[v>p.bounds[1]+45 or min(p.exterior.distance(Point(u,v)) if p.contains(Point(u,v)) else 0 for u in U if 5<u<430)>near for v in V]]   # no half rows at the lower edge
     if f.cr and p.bounds[1]<0<p.bounds[3]:cr=[np.array([[p.bounds[0]-1,0],[p.bounds[2]+1,0]])]
     if name in CR:cr=[CR[name](f)]
     if name=='tailgate':     # edges of the number plate pocket
-        a_=lambda z,s:300-.15*(880-z)+s
-        def ecke(p0,p1,p2):       # rounded corner
-            t=np.linspace(0,1,6)[:,None];return [tuple(x) for x in (1-t)**2*np.array(p0)+2*t*(1-t)*np.array(p1)+t*t*np.array(p2)]
-        for t_,r_ in((.02,9),(.27,17),(.5,19),(.73,17),(.98,9)):
-            s,lo_,hi_=19-38*t_,737+30*t_,892-16*t_;ao,au=a_(hi_,s),a_(lo_,s);Ul=U[(U>5)&(U<au-r_-9)];Uh=U[(U>5)&(U<ao-r_-9)]
-            q=np.array([(l,lo_) for l in np.r_[0,Ul]]+ecke((au-r_,lo_),(au,lo_),(a_(lo_+r_,s),lo_+r_))+[(a_(z,s),z) for z in np.linspace(lo_+r_,hi_-r_,5)[1:-1]]+ecke((a_(hi_-r_,s),hi_-r_),(ao,hi_),(ao-r_,hi_))+[(l,hi_) for l in np.r_[Uh[::-1],0]]);cr.append((f.uv(q,(1,2),lambda Q:Q[:,2]<1000)))
+        m_=(TAFEL[1]+TAFEL[2])/2;hz=(TAFEL[2]-TAFEL[1])/2;w_=lambda z:TAFEL[0]-.15*(880-z)
+        for d0 in(-8.6,-4.6,-1.4,1.4,4.6,8.6):
+            r_=30+d0;t=np.linspace(0,np.pi/2,8);z=np.r_[m_-hz+30-r_*np.cos(t),np.linspace(m_-hz+30,m_+hz-30,5)[1:-1],m_+hz-30+r_*np.sin(t)];b_=np.maximum(np.abs(z-m_)-hz+30,0);l=w_(z)-30+np.sqrt(np.maximum(r_*r_-b_*b_,0))
+            Ul=U[(U>5)&(U<l[0]-14)];Uh=U[(U>5)&(U<l[-1]-14)];q=np.array([(x,z[0]) for x in np.r_[0,Ul]]+list(zip(l,z))+[(x,z[-1]) for x in np.r_[Uh[::-1],0]]);cr.append(f.uv(q,(1,2),lambda Q:Q[:,2]<1000))
     if f.post and name in('fender','quarter','bumper_front','bumper_rear'):
         for x,z,a,b in RAD:
             if name in(('fender','bumper_front') if x>1000 else('quarter','bumper_rear')):
@@ -55,7 +54,11 @@ def mesh(name,o=LEV['A'],rim=True,back=False):
         c=np.array(LineString(r.coords).segmentize(6).coords)[:-1]
         # corners first, so no corner is rounded off
         a=np.roll(c,3,0)-c;b=np.roll(c,-3,0)-c;an=(a*b).sum(1)/np.linalg.norm(a,axis=1)/np.linalg.norm(b,axis=1);i0=int(an.argmax());c=np.roll(c,-i0,0);c=np.r_[c,c[:1]];h_=len(c)//2;an=np.roll(an,-i0)[h_-len(c)//5:h_+len(c)//5];h_=h_-len(c)//5+int(an.argmax())
-        rings.append(np.r_[dp(f,c[:h_+1],o['ot'],o['mx']),dp(f,c[h_:],o['ot'],o['mx'])[1:]])
+        st={0,h_,len(c)-1}
+        if f.cr:               # the outline gets a point exactly where the shoulder edge meets it
+            k_=np.where(c[:-1,1]*c[1:,1]<0)[0]
+            for i in k_[::-1]:t_=c[i,1]/(c[i,1]-c[i+1,1]);c=np.insert(c,i+1,[c[i,0]+t_*(c[i+1,0]-c[i,0]),0.],0);st={x+(x>i) for x in st}|{i+1}
+        st=sorted(st);rings.append(np.concatenate([dp(f,c[i:j+1],o['ot'],o['mx'])[(1 if i else 0):] for i,j in zip(st,st[1:])]))
         if f.post:                 # nothing on the outline inside the slope of the arch lip, else its tilted normal shows as a spot
             q_=rings[-1];b_=bogen(f.raw(q_));K_=~((b_>10.5)&(b_<21.5));K_[[0,-1]]=True;rings[-1]=q_[K_]
     if name in MITTE:          # points on the centre line sit on the rows, so both halves shade alike

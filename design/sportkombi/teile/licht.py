@@ -1,7 +1,7 @@
 """licht.py : head and tail lamps (right side) as ordered game meshes, fitted to the panel outlines. Every light function has its own material, so each can glow on its own.
 Lamp space: (u,v) of the body surface in mm plus depth d behind the skin."""
 from netz import *
-MAT=['glas','rauchglas','gehaeuse','blende','satin','tagfahrlicht','abblendlicht','fernlicht','blinker','ruecklicht','bremslicht','rueckfahrlicht']
+MAT=['glas','rotglas','gehaeuse','blende','satin','tagfahrlicht','abblendlicht','fernlicht','blinker','ruecklicht','bremslicht','rueckfahrlicht','reflektor','chrom','gitter','edelstahl']
 def nrm(q):                 # skin normal, evened out across the shoulder edge
     q=np.asarray(q,float).reshape(-1,2);o=0
     for e in((0,0),(9,0),(-9,0),(0,9),(0,-9)):o=o+h.rawn(np.c_[q[:,0]+e[0],np.clip(q[:,1]+e[1],h.v[0],h.v[-1])])
@@ -42,12 +42,12 @@ class Leuchte:
             w=np.array(LineString(fenster.exterior.coords).segmentize(25).coords)[:-1];pts=pts[:n]+[q for q in pts[n:] if fenster.exterior.distance(Point(q))>5];o_=len(pts);pts+=[tuple(q) for q in w];sg+=[(o_+i,o_+(i+1)%len(w)) for i in range(len(w))]
         t=tr.triangulate(dict(vertices=np.array(pts),segments=np.array(sg)),'p');v,f=t['vertices'],t['triangles'];X=tief(v,d(v) if callable(d) else d);N=nrm(v);j=np.zeros(len(f),bool) if fenster is None else np.array([fenster.contains(Point(q)) for q in v[f].mean(1)]);k.add(X[f][~j],N[f][~j],m)
         if j.any():k.add(X[f][j],N[f][j],'glas')
-    def dreh(k,c,prof,m,n=56):
-        """turned part, axis along the car: c = (X,L,Z) of the front plane, profile pieces [(radius, distance behind)] from the outside inwards"""
-        a=np.linspace(0,2*np.pi,n+1);sg=1
+    def dreh(k,c,prof,m,n=56,y=None):
+        """turned part, axis along the car: c = (X,L,Z) of the front plane, profile pieces [(radius, distance behind)] from the outside inwards; the axis may turn outwards by an angle"""
+        a=np.linspace(0,2*np.pi,n+1);y=k.Y if y is None else y;C,S=np.cos(y),np.sin(y)
         for s in prof:
-            G=np.stack([np.stack([0*a+c[0]-x,c[1]+r*np.cos(a),c[2]+r*np.sin(a)],1) for r,x in s],1);k.gitter(G,m,k.DS,True)
-    DS=1.
+            G=np.stack([np.stack([c[0]-x*C-r*np.cos(a)*S,c[1]-x*S+r*np.cos(a)*C,c[2]+r*np.sin(a)],1) for r,x in s],1);k.gitter(G,m,k.DS,True)
+    DS=1.;Y=0.
     def speichern(k,name):
         T,N,M=map(np.concatenate,(k.T,k.N,k.M));o=np.argsort(M,kind='stable');T,N,M=T[o],N[o],M[o]
         A=np.stack([T[...,1],1484-T[...,0],T[...,2]],-1)/1000;B=np.stack([N[...,1],-N[...,0],N[...,2]],-1);g=np.cross(A[:,1]-A[:,0],A[:,2]-A[:,0]);w=(g*B.mean(1)).sum(1)<0;A[w]=A[w][:,::-1];B[w]=B[w][:,::-1]
@@ -69,36 +69,31 @@ heck_i=Polygon(H3(np.r_[W['rl2'],W['rl2'][:1]],1)).buffer(1).buffer(-3.8,join_st
 UV=lambda n:h.uv(W[n])
 def braue(n):                 # indicator line, clear of the rings
     p=weich(UV('brow'),n);p[:,1]+=np.interp(np.linspace(0,1,n),[0,.12,.3,.7,1],[4,9,13,11,4]);return p
-def ringmitte(nm,Rg,dz):      # as far forward as the cover allows, seen from the front
-    a=np.linspace(0,2*np.pi,48);L0,Z0=W[nm][0,1],W[nm][0,2]+dz;kr=np.stack([L0+(Rg+4)*np.cos(a),Z0+(Rg+4)*np.sin(a)],1)
-    q=h.uv(np.c_[np.interp(kr[:,0],[600,900],[3700,3400]),kr],(1,2),lambda Q:(Q[:,0]>3250)&(Q[:,2]<900));return (h.raw(q)[:,0].min()-9,L0,Z0)
+RINGE=((752.,713.,41.,.35,'abblendlicht'),(648.,702.,41.,.18,'fernlicht'))      # middle (L,Z), radius, turned outwards by (rad): the full ring shows from every usual angle
+def ringmitte(L0,Z0,Rg,y):      # as far forward as the cover allows
+    a=np.linspace(0,2*np.pi,48);o=np.stack([-np.sin(y)*np.cos(a),np.cos(y)*np.cos(a),np.sin(a)],1)*(Rg+4.6);q=o+[0,L0,Z0]
+    X=h.raw(h.uv(np.c_[np.interp(q[:,1],[600,900],[3700,3400]),q[:,1:]],(1,2),lambda Q:(Q[:,0]>3250)&(Q[:,2]<900)))[:,0];return ((X-o[:,0]).min()-9,L0,Z0)
 def vorn():
     k=Leuchte();D=lambda q:np.interp(np.asarray(q)[:,0],[520,600,700,900,1000,1070,1150],[60,95,108,108,82,48,14])
     streuscheibe(k,scheinw,'glas');c=rand(scheinw,.8);k.zug(c,[[(0,4),(0,26)],[(0,26),(5,26)]],'blende',True);k.zug(c,[[(5,26),(5,lambda p:np.maximum(D(p),27))]],'gehaeuse',True)
     k.platte(scheinw.buffer(-4.),lambda q:np.maximum(D(q),27),'gehaeuse',(60,40))
-    for nm,Rg,dz,lm in(('ring1',47.,-5.,'abblendlicht'),('ring2',43.,-6.,'fernlicht')):
-        c=ringmitte(nm,Rg,dz);r=Rg
+    for L0,Z0,r,y,lm in RINGE:
+        c=ringmitte(L0,Z0,r,y);k.Y=y
         k.dreh(c,[[(r+4,95),(r+4,24)]],'blende');k.dreh(c,[[(r+4,24),(r+4.6,23)],[(r+4.6,23),(r+4.6,7)],[(r+4.6,7),(r+3.2,5)]],'satin');k.dreh(c,[[(r+3.2,5),(r+2.4,4)]],'blende')
         w=np.linspace(0,np.pi,7);k.dreh(c,[[(r+2.4,6)]+[(r-.4+2.8*np.cos(v),3-3.*np.sin(v)) for v in w]+[(r-3.2,6)]],'tagfahrlicht',64)
         k.dreh(c,[[(r-3.2,5),(r-4.5,5)],[(r-4.5,5),(r-6,18)],[(r-6,18),(r-9,19)],[(r-9,19),(r*.74,34)]],'blende');k.dreh(c,[[(r*.74,34),(r*.74,20)],[(r*.74,20),(r*.70,18.5),(r*.665,20)]],'satin');b=r*.665;k.dreh(c,[[(b*np.sin(v),23-14*np.cos(v)) for v in np.linspace(np.pi/2,0,8)]],lm,40)
     b=spar(braue(120));k.leiste(b,6.5,9,'blinker',ende=([0,.04,.93,1],[.5,1,1,.45]),rinne=2.6)
-    lo=np.array(scheinw.exterior.coords)
-    for i in range(3):          # blades running out towards the wing
-        u=np.linspace(1004+8*i,1116-13*i,14);p=[]
-        for x in u:
-            s=LineString([(x,-200),(x,100)]).intersection(scheinw).bounds;p.append((x,s[1]+9+(s[3]-46-s[1]-9)*np.clip((1120-x)/190,0,1)*(i+.35)/3))
-        k.zug(np.array(p),[[(-2.2,34-5*i),(-2.2,22-5*i)],[(-2.2,22-5*i),(2.2,20-5*i)],[(2.2,20-5*i),(2.2,34-5*i)]],'satin' if i<3 else 'blende',ende=([0,.8,1],[1,1,.4]))
     k.speichern('scheinwerfer')
 def heckteil(k,pg,D,fenster=None):
-    streuscheibe(k,pg,'rauchglas',fenster);c=rand(pg,.8);k.zug(c,[[(0,4),(0,D)]],'gehaeuse',True);k.platte(pg,D,'gehaeuse',(50,34))
+    streuscheibe(k,pg,'rotglas',fenster);c=rand(pg,.8);k.zug(c,[[(0,4),(0,D)]],'gehaeuse',True);k.platte(pg,D,'reflektor',(50,34))
 def feld(k,a,b,n,dv,w,ho,d,m):  # row of small prisms along a line
     for j in range(n):
         p=a+(b-a)*(j+.5)/n;e=(b-a)/np.linalg.norm(b-a);o=np.array([-e[1],e[0]]);p=p+o*dv
         r=ho/2;k.zug(np.array([p-e*w/2,p,p+e*w/2]),[[(-r,d+8),(-r,d)],[(-r,d),(0,d-1.6),(r,d)],[(r,d),(r,d+8)]],m)
 def hinten():
-    k=Leuchte();heckteil(k,heck_a,30.)
+    k=Leuchte();i=weich(UV('ind'),30,1);heckteil(k,heck_a,30.,LineString(i[2:]+[0,-1]).buffer(9.,cap_style='flat',join_style='mitre'))
     for nm in('La','Lb'):k.leiste(spar(weich(UV(nm),160)),8.5,10,'ruecklicht',ende=([0,.07,1],[.4,1,1]))
-    i=weich(UV('ind'),30,1);i=i[:, :];k.leiste(spar(i+[0,-1]),7.,10,'blinker',ende=([0,.1,1],[.4,1,1]))
+    k.leiste(spar(i[2:]+[0,-1]),7.,10,'blinker')
     k.zug(spar(i+[0,-19]),[[(-9,26),(-9,17)],[(-9,17),(9,17)],[(9,17),(9,26)]],'blende');feld(k,i[2],i[-1],15,-18,6.6,13,14,'bremslicht');k.speichern('rueckleuchte_seite')
     k=Leuchte();rv=weich(UV('rev'),30,1);heckteil(k,heck_i,30.,LineString(rv).buffer(10.5,cap_style='flat',join_style='mitre'))
     for nm in('Lc','Ld'):k.leiste(spar(weich(UV(nm),60)),8.5,10,'ruecklicht',ende=([0,.94,1],[1,1,.45]))
