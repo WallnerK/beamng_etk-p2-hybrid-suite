@@ -103,10 +103,10 @@ def radhaus():
         G_=np.stack(rows,1);a=np.gradient(G_,axis=0);b=np.gradient(G_,axis=1);n=np.cross(a,b);n/=np.linalg.norm(n,axis=-1,keepdims=True)+1e-9;s=np.sign(((np.array([ax,0,az])-G_)*n)[:,-1].sum());k.gitter(G_,'gehaeuse',s)
         w=G_[:,-1];o=np.array([ax,li,az]);T=np.stack([np.broadcast_to(o,w[1:].shape),w[:-1],w[1:]],1);k.add(T,np.broadcast_to([0.,1,0],T.shape).copy(),'gehaeuse')
     # floor: flat, 215 mm above the ground, kept clear of the wheels
-    for z,q in((225,[(3446,0),(3800,0),(3780,300),(3690,640),(3560,800),(3446,850)]),(225,[(2496,0),(3446,0),(3446,468),(2496,468)]),(215,[(484,0),(2496,0),(2496,870),(484,870)]),(266,[(-486,0),(484,0),(484,498),(-486,498)]),(372,[(-486,0),(-1035,0),(-1030,600),(-940,715),(-830,780),(-650,835),(-486,865)])):
+    for z,q in((225,[(3446,0),(3715,0),(3675,430),(3620,610),(3550,740),(3446,810)]),(225,[(2496,0),(3446,0),(3446,468),(2496,468)]),(215,[(484,0),(2496,0),(2496,870),(484,870)]),(266,[(-486,0),(484,0),(484,498),(-486,498)]),(372,[(-486,0),(-790,0),(-790,560),(-740,700),(-640,790),(-486,850)])):
         q=np.c_[np.array(q,float),np.full(len(q),float(z))];T=np.stack([np.broadcast_to(q[0],q[2:].shape),q[1:-1],q[2:]],1)
         for s in(1,-1):k.add(T+[0,0,s*3.],np.broadcast_to([0,0,float(s)],T.shape).copy(),'gehaeuse')
-    q=np.array([(-486,0,266),(-486,865,266),(-486,865,375),(-486,0,375)],float)      # step up to the higher floor at the back
+    q=np.array([(-486,0,266),(-486,850,266),(-486,850,375),(-486,0,375)],float)      # step up to the higher floor at the back
     for s in(1,-1):k.add(np.stack([q[[0,1,2]],q[[0,2,3]]])+[s*2.,0,0],np.broadcast_to([float(s),0,0],(2,3,3)).copy(),'gehaeuse')
     spk(k,'radhaus')
 if __name__=='__main__':

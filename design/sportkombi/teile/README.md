@@ -47,11 +47,11 @@ Dreiecke im Spielnetz, beide Seiten zusammen, mit Kantenumschlag:
 | Frontscheibe mit Windlauf | 1.660 |
 | Heckscheibe | 1.086 |
 | **Scheiben** | **8.452** |
-| Radhausschalen und Unterboden | 1.508 |
+| Radhausschalen und Unterboden | 1.504 |
 | Räder (4 × 5.560) | 22.240 |
 | Bremsen (4 × 526) | 2.104 |
-| **Räder und Radhäuser** | **25.852** |
-| **zusammen** | **105.098** |
+| **Räder und Radhäuser** | **25.848** |
+| **zusammen** | **105.094** |
 
 Räder und Freigang (`raeder.py`, Mitte der Räder bei X 2968 und 0):
 
