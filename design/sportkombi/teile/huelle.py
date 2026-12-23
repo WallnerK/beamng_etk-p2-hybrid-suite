@@ -195,6 +195,14 @@ class Haube(Fam):
         q=np.asarray(q,float);x,l=q[:,0],q[:,1];w=np.where(l<kx(x),-1,1)*.02;H=lambda x,l:k.Z(x,l,grid=False)+k.G(x,l,grid=False)*sicke(x,np.abs(l))
         zl=(H(x,l+w)-H(x,l))/w;k0=kx(x);e=l-k0;dk=-180/1450.;zx=(H(x+.5,l+.5*dk)-H(x-.5,l-.5*dk))-zl*dk          # along the crease, so both sides stay apart
         n=np.stack([-zx,-zl,1+0*x],-1);return n/np.linalg.norm(n,axis=1,keepdims=True)
+def nase_ruhig(Z,x,l):
+    """evens out the hood above the headlamps and along the nose; what lies past the edge of the hood counts for nothing"""
+    import scipy.sparse as sp;from scipy.sparse.linalg import spsolve
+    e=np.interp(l,[0,100,240,380,480,552,644,710,738,820],[3745,3744,3736,3718,3695,3672,3614,3545,3490,3300]);D=e[None]-x[:,None];nx,ny=Z.shape;w=np.where(D>-7,1.,0);w=np.where(np.abs(D)<14,6.,w)*1.
+    g=1-.9*_ss((D-120)/260);A=sp.diags(w.ravel()).tocsr()
+    for i,c in((3,1),(2,3),(1,3),(0,1)):
+        d=sp.kron(_d(x,i) if i else sp.identity(nx),_d(l,3-i) if i<3 else sp.identity(ny),'csr');mx,my=nx-i,ny-(3-i);q=g[i//2:i//2+mx,(3-i)//2:(3-i)//2+my];A=A+d.T@sp.diags((c*(np.maximum(34*q,1.)**i*np.maximum(34*q,1.)**(3-i))**2).ravel())@d
+    N=spsolve(A.tocsc(),w.ravel()*np.where(w>0,Z,0).ravel()).reshape(Z.shape);N=Z+(N-Z)*(1-_ss((D-150)/200));m=(D>0);d=np.abs(N-Z)[m&(D<220)];print('Haube vorn verschoben um',np.percentile(d,[50,95,100]).round(2));return N
 def haubenflaeche(cache='haube.npz'):
     x=np.linspace(2150,3800,150);l=np.linspace(0,820,110)
     if (TMP/cache).exists():d=np.load(TMP/cache);return Haube(x,l,d['Z'],d['G'])
@@ -203,4 +211,4 @@ def haubenflaeche(cache='haube.npz'):
         F.hood=lambda x,y:hood0(x,y)+off;lo,hi=0*A+600,0*A+1600.
         for _ in range(32):m=(lo+hi)/2;s=F.lower(A,B,m)<0;lo=np.where(s,m,lo);hi=np.where(s,hi,m)
         R.append(lo)
-    F.hood=hood;np.savez(TMP/cache,Z=R[0],G=(R[1]-R[0])/6);return Haube(x,l,R[0],(R[1]-R[0])/6)
+    F.hood=hood;Z=nase_ruhig(R[0],x,l);G=gaussian_filter((R[1]-R[0])/6,(1.5,1));np.savez(TMP/cache,Z=Z,G=G);return Haube(x,l,Z,G)

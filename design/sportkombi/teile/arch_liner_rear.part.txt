@@ -1,0 +1,18 @@
+partdown 2
+part "Radhausschale hinten rechts" {
+  material "Polypropylene" (density: 0.0009 g/mm3)
+  color "#0d0d0e"
+  made by injection_mold
+
+  // The half sections turn about the axle; y points outwards, away from the car
+  frame axis_frame = place(origin: [-825.00, 1484.00, 328.00], z: [0, -1, 0], x: [0, 0, 1])
+  frame side_view = place(origin: [-825.00, 1484.00, 328.00], z: [-1, 0, 0], x: [0, 0, 1])
+  sketch liner_section on axis_frame { shell = polygon([[0.0, -328.0], [413.0, -328.0], [413.0, 35.0], [410.0, 35.0], [410.0, -325.0], [0.0, -325.0]]) }
+  shell = revolve(liner_section, axis: y)
+  // Open at the bottom
+  sketch ground_plan on axis_frame { below = rect(900, 1400, center: [-516.0, 0]) }
+  opening = cut(ground_plan, both: true)
+
+  // Car axes: middle of the wheelbase, on the ground, nose toward the front
+  frame origin_frame = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

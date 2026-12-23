@@ -5,6 +5,7 @@ from cad import conv,p3,path,f1
 PJ=cad.PJ
 from shapely.ops import unary_union
 ANBAU=('grille_frame','grille_slats','intake_middle','intake_side','vent_frame','vent_back','diffuser','tailpipes')
+SCH=[f'window_{a}_{b}' for a in('front','rear','quarter') for b in('frame','glass')]+['window_rear_glass_small'];GANZ=['windscreen','rear_window'];RAD_=[f'{a}_{b}' for b in('front','rear') for a in('tyre','rim','brake','arch_liner')]
 def lage(u,v,d):
     A,B=np.meshgrid(u,v,indexing='ij');q=np.stack([A.ravel(),B.ravel()],1);return conv(tief(q,d)).reshape(A.shape+(3,)).transpose(1,0,2)[:,::-1]
 def teil(n,titel,pg,d,dicke,look,farbe,stoff,wozu,schale='',loch='',innen=None,wand=None):
@@ -14,7 +15,7 @@ def teil(n,titel,pg,d,dicke,look,farbe,stoff,wozu,schale='',loch='',innen=None,w
     if np.cross(GR[a_,-1]-GR[a_,0],GR[-1,b_]-GR[0,b_])@z<0:GR=GR[:,::-1]
     pr=lambda q:np.stack([q@x,q@y],1);o=[big(Polygon(pr(conv(tief(np.array(LineString(p.exterior.coords).segmentize(5).coords),d)))).buffer(0)) for p in pg]
     if innen is not None:
-        i_=big(Polygon(pr(conv(tief(np.array(LineString(innen.exterior.coords).segmentize(5).coords),d)))).buffer(0));loch+=f'  sketch inner_plan on look {{ inner = {path(i_.exterior.coords)} }}\n  inner_cut = cut(inner_plan)\n'
+        innen=innen if isinstance(innen,list) else [innen];i_=[big(Polygon(pr(conv(tief(np.array(LineString(x.exterior.coords).segmentize(5).coords),d)))).buffer(0)) for x in innen];loch+='  sketch inner_plan on look {\n'+''.join(f'    inner_{chr(97+j)} = {path(x.exterior.coords)}\n' for j,x in enumerate(i_))+'  }\n  inner_cut = cut(inner_plan)\n'
     zeilen=lambda G:',\n'.join('    ['+', '.join(p3(q) for q in r)+']' for r in G)
     if wand is not None:      # (outline, depth, thickness): wall behind the pieces that joins them
         w,wd,wt=wand;GW=lage(L(b[0]-m-9,b[2]+m+20,40),L(b[1]-46,b[3]+46,30),wd);GW=GW if np.cross(GW[a_,-1]-GW[a_,0],GW[-1,b_]-GW[0,b_])@z>0 else GW[:,::-1];ow=big(Polygon(pr(conv(tief(np.array(LineString(w.exterior.coords).segmentize(5).coords),d)))).buffer(0))
@@ -92,11 +93,11 @@ def bauen():
     i=weich(UV('ind'),30,1);teil('taillight_indicator','Blinker hinten rechts',ST(i[2:-1]+[0,-1],7),10,6,R_,'#f0a23a',PC,'Indicator line')
     teil('taillight_brake','Bremslicht rechts',ST(i[2:-1]+[0,-18],13),13,6,R_,'#ff2a1e',PC,'Brake light; the game model divides it into small prisms')
     teil('taillight_reverse','Rückfahrlicht rechts',ST(weich(UV('rev'),30,1)[1:-1],14),13,6,RI,'#f4f4f4',PC,'Reversing light; the game model divides it into small prisms')
-    n0=['hood','fender','door_front','door_rear','quarter','roof','tailgate','bumper_front','bumper_rear'];lp=sorted(p.name[:-9] for p in PJ.glob('*light_*.part.txt'))+[x for x in ANBAU if (PJ/f'{x}.part.txt').exists()];asm(n0,lp)
+    n0=['hood','fender','door_front','door_rear','quarter','roof','tailgate','bumper_front','bumper_rear'];lp=sorted(p.name[:-9] for p in PJ.glob('*light_*.part.txt'))+[x for x in(*ANBAU,*SCH,*GANZ,*RAD_) if (PJ/f'{x}.part.txt').exists()];asm(n0,lp)
 def asm(ns,lp):
     U=[]
     for n in ns:U+=[(n+'_right',n,''),(n+'_left',n,', mirror: yz')] if n.startswith('bumper') else [(n if n in('hood','roof','tailgate') else n+'_right',n,'')]
-    for n in lp:U+=[(n+'_right',n,''),(n+'_left',n,', mirror: yz')] if not n.startswith('vent') else [(n+'_right',n,'')]      # the side panels are there on the right only, so is the vent
+    for n in lp:U+=[(n,n,'')] if n in GANZ else [(n+'_right',n,''),(n+'_left',n,', mirror: yz')] if not n.startswith(('vent','window')) else [(n+'_right',n,'')]      # the side panels are there on the right only, so is the vent
     (PJ/'main.asm.txt').write_text('partdown 2\nassembly "Sportkombi Karosserieteile" {\n'+''.join(f'  use {u} = part("{n}.part"{m})\n' for u,n,m in U)+''.join(f'  joint {u}_place = fixed(world, {u}.origin_frame, same_way: true)\n' for u,n,m in U)+'}\n')
 def ringe():
     o=[]

@@ -1,0 +1,15 @@
+partdown 2
+part "Reifen hinten 285/30 R20 rechts" {
+  material "Rubber" (density: 0.0012 g/mm3)
+  color "#151516"
+  made by injection_mold
+
+  // The half sections turn about the axle; y points outwards, away from the car
+  frame axis_frame = place(origin: [-825.00, 1484.00, 331.50], z: [0, -1, 0], x: [0, 0, 1])
+  frame side_view = place(origin: [-825.00, 1484.00, 331.50], z: [-1, 0, 0], x: [0, 0, 1])
+  sketch half_section on axis_frame { half = polygon([[275.5, 138.5], [283.2, 140.4], [296.6, 142.5], [310.0, 141.0], [323.4, 135.0], [332.8, 126.5], [337.2, 116.5], [339.0, 100.5], [339.5, 67.5], [339.5, -67.5], [337.2, -116.5], [323.4, -135.0], [296.6, -142.5], [273.5, -138.0], [273.5, -123.0], [290.5, -139.2], [326.5, -102.5], [326.5, 102.5], [290.5, 136.2], [273.5, 123.0], [273.5, 138.0]]) }
+  body = revolve(half_section, axis: y)
+
+  // Car axes: middle of the wheelbase, on the ground, nose toward the front
+  frame origin_frame = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

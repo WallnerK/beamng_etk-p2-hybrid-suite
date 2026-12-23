@@ -51,10 +51,14 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 | Zierstreifen: Ausführung | Farbe (Gold, Silber, Ton in Ton), Lage, Muster | offen |
 | Charakterlinie | Eine durchgehende Linie durch die Türgriffe | Vorschlag |
 | Seitenfenster | Knick am hinteren Ende wie beim Vorbild? | offen |
-| Fensterrahmen, Dachreling | Chrom, Alu oder schwarz? | offen |
+| Fensterrahmen | Schwarz, seidenmatt; so im Modell | Vorschlag |
+| Scheiben | Leicht getönt; so im Modell | Vorschlag |
+| Dachreling | Chrom, Alu oder schwarz? | offen |
 | Felgen | Feine Vielspeichen, Alpina-typisch | fest |
 | Mischbereifung | Ja, hinten breiter als vorn | fest |
-| Felgen- und Reifenmaß | 20 Zoll, vorn 255/35, hinten 285/30 | Vorschlag |
+| Felgen- und Reifenmaß | 20 Zoll, vorn 8,5J mit 255/35, hinten 10J mit 285/30; so im Modell | Vorschlag |
+| Felgen: Ausführung | 20 schmale Speichen bis nah an den Rand, Nabendeckel ohne Logo; so im Modell | Vorschlag |
+| Bremsen | Glatte Scheibe (rund 370 mm) mit schlichtem Sattel; so im Modell | Vorschlag |
 | Felgen: Farbe | Silber, klassisch | fest |
 
 ## 4 Heck
@@ -67,7 +71,7 @@ D5 Touring (F11) zum Vergleich: Höhe 1453 mm.
 | Blinker vorn und hinten | Lauflicht | Vorschlag |
 | Dachkante | Flach auslaufend mit dezenter Spoilerlippe | Vorschlag |
 | Diffusor | Deutlich ausgeprägt, ähnlich aktuellem M5 oder M3 Touring | fest |
-| Diffusor: Ausführung | Schwarz, sechs senkrechte Finnen, seitlich hochgezogen, je eine Öffnung für zwei Endrohre; so im Modell | Vorschlag |
+| Diffusor: Ausführung | Schwarz, sechs senkrechte Finnen, seitlich hochgezogen, je eine Öffnung für zwei Endrohre; Finnen bleiben wie im Modell, vom Nutzer entschieden | fest |
 | Endrohre | Doppelflutig und oval nach Vorbild des 550d, links und rechts, also vier Rohre | fest |
 | Heckscheibe | Einzeln zu öffnen wie beim Vorbild? | offen |
 

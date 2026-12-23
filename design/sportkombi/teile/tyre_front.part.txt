@@ -1,0 +1,15 @@
+partdown 2
+part "Reifen vorn 255/35 R20 rechts" {
+  material "Rubber" (density: 0.0012 g/mm3)
+  color "#151516"
+  made by injection_mold
+
+  // The half sections turn about the axle; y points outwards, away from the car
+  frame axis_frame = place(origin: [-815.00, -1484.00, 335.25], z: [0, -1, 0], x: [0, 0, 1])
+  frame side_view = place(origin: [-815.00, -1484.00, 335.25], z: [-1, 0, 0], x: [0, 0, 1])
+  sketch half_section on axis_frame { half = polygon([[275.5, 119.4], [283.8, 123.9], [298.0, 127.5], [312.1, 126.0], [326.3, 120.0], [336.2, 111.5], [340.8, 101.5], [342.7, 85.5], [343.2, 52.5], [343.2, -52.5], [340.8, -101.5], [326.3, -120.0], [298.0, -127.5], [273.5, -118.9], [273.5, -103.9], [290.5, -121.8], [330.2, -87.5], [330.2, 87.5], [290.5, 118.8], [273.5, 103.9], [273.5, 118.9]]) }
+  body = revolve(half_section, axis: y)
+
+  // Car axes: middle of the wheelbase, on the ground, nose toward the front
+  frame origin_frame = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

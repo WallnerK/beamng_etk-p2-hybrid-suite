@@ -1,7 +1,7 @@
 """licht.py : head and tail lamps (right side) as ordered game meshes, fitted to the panel outlines. Every light function has its own material, so each can glow on its own.
 Lamp space: (u,v) of the body surface in mm plus depth d behind the skin."""
 from netz import *
-MAT=['glas','rotglas','gehaeuse','blende','satin','tagfahrlicht','abblendlicht','fernlicht','blinker','ruecklicht','bremslicht','rueckfahrlicht','reflektor','chrom','gitter','edelstahl']
+MAT=['glas','rotglas','gehaeuse','blende','satin','tagfahrlicht','abblendlicht','fernlicht','blinker','ruecklicht','bremslicht','rueckfahrlicht','reflektor','chrom','gitter','edelstahl','scheibe','scheibe_dunkel','felge','reifen','bremsscheibe','sattel','rahmen']
 def nrm(q):                 # skin normal, evened out across the shoulder edge
     q=np.asarray(q,float).reshape(-1,2);o=0
     for e in((0,0),(9,0),(-9,0),(0,9),(0,-9)):o=o+h.rawn(np.c_[q[:,0]+e[0],np.clip(q[:,1]+e[1],h.v[0],h.v[-1])])
@@ -91,9 +91,9 @@ def feld(k,a,b,n,dv,w,ho,d,m):  # row of small prisms along a line
         p=a+(b-a)*(j+.5)/n;e=(b-a)/np.linalg.norm(b-a);o=np.array([-e[1],e[0]]);p=p+o*dv
         r=ho/2;k.zug(np.array([p-e*w/2,p,p+e*w/2]),[[(-r,d+8),(-r,d)],[(-r,d),(0,d-1.6),(r,d)],[(r,d),(r,d+8)]],m)
 def hinten():
-    k=Leuchte();i=weich(UV('ind'),30,1);heckteil(k,heck_a,30.,LineString(i[2:]+[0,-1]).buffer(9.,cap_style='flat',join_style='mitre'))
+    k=Leuchte();i=weich(UV('ind'),30,1);heckteil(k,heck_a,30.,LineString(np.r_[i[2:],[i[-1]+(i[-1]-i[-2])/np.linalg.norm(i[-1]-i[-2])*9]]+[0,-1]).buffer(9.,cap_style='flat',join_style='mitre'))      # the clear window reaches past the end, so the indicator is amber from every side
     for nm in('La','Lb'):k.leiste(spar(weich(UV(nm),160)),8.5,10,'ruecklicht',ende=([0,.07,1],[.4,1,1]))
-    k.leiste(spar(i[2:]+[0,-1]),7.,10,'blinker')
+    k.leiste(spar(i[2:-1]+[0,-1]),7.,10,'blinker')
     k.zug(spar(i+[0,-19]),[[(-9,26),(-9,17)],[(-9,17),(9,17)],[(9,17),(9,26)]],'blende');feld(k,i[2],i[-1],15,-18,6.6,13,14,'bremslicht');k.speichern('rueckleuchte_seite')
     k=Leuchte();rv=weich(UV('rev'),30,1);heckteil(k,heck_i,30.,LineString(rv).buffer(10.5,cap_style='flat',join_style='mitre'))
     for nm in('Lc','Ld'):k.leiste(spar(weich(UV(nm),60)),8.5,10,'ruecklicht',ende=([0,.94,1],[1,1,.45]))

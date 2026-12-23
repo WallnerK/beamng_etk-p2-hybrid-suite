@@ -47,7 +47,7 @@ def mesh(name,o=LEV['A'],rim=True,back=False):
     if f.post and name in('fender','quarter','bumper_front','bumper_rear'):
         for x,z,a,b in RAD:
             if name in(('fender','bumper_front') if x>1000 else('quarter','bumper_rear')):
-                for d in(10,22):
+                for d in(10,16,22):
                     t=np.radians(np.linspace(-25,205,150));c=h.uv(np.stack([x+(a+d)*np.cos(t),z+(b+d*b/a)*np.sin(t)],1),(0,2),lambda Q:(Q[:,1]>560)&(Q[:,2]<900));cr.append(c)
     rings=[]
     for r in[p.exterior]+list(p.interiors):

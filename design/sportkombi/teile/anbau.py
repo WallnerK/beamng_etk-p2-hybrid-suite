@@ -71,7 +71,7 @@ def diffusor():
         c=np.asarray(c);t=np.gradient(c,axis=0);t/=np.linalg.norm(t,axis=1,keepdims=True)+1e-9;n=np.stack([0*t[:,0],-t[:,1],t[:,0]],1)*innen;G=np.stack([dflaeche(c)+[a,0,0],dflaeche(c)+[b,0,0]],1);i=np.arange(len(c)-1)
         T=np.concatenate([np.stack([G[i,0],G[i+1,0],G[i+1,1]],1),np.stack([G[i,0],G[i+1,1],G[i,1]],1)]);NN=np.concatenate([np.stack([n[i],n[i+1],n[i+1]],1),np.stack([n[i],n[i+1],n[i]],1)]);k.add(T,NN,m)
     c=np.array(AUS.exterior.simplify(.2).segmentize(38).coords);s_=1 if AUS.exterior.is_ccw else -1;kante(c,0,120,'gehaeuse',s_)
-    c=np.array(umr.exterior.simplify(.25).segmentize(38).coords)[:-1];s_=1 if umr.exterior.is_ccw else -1;c=np.roll(c,-int(np.argmin(c[:,0]*10+c[:,1]*(-1 if s_>0 else 1))),0);c=c if s_>0 else c[::-1];c=c[c[:,0]>1];kante(c,0,22,'blende',-1)
+    c=np.array(umr.exterior.simplify(.25).segmentize(38).coords)[:-1];s_=1 if umr.exterior.is_ccw else -1;c=np.roll(c,-int(np.argmin(c[:,0]*10+c[:,1]*(-1 if s_>0 else 1))),0);c=c if s_>0 else c[::-1];c=c[c[:,0]>1];c=np.r_[[[0,c[0,1]]],c,[[0,c[-1,1]]]];kante(c,0,22,'blende',-1)      # up to the centre line, else light shows through the gap
     # flange behind the bumper edge, so no light shows through the gap
     fl=umr.buffer(20).difference(umr.buffer(-1)).intersection(box(3,384,900,900)).union(box(0,umr.bounds[3]-3,6,umr.bounds[3]+8));fl=big(fl);q=np.array(fl.exterior.segmentize(38).coords)[:-1];t=tr.triangulate(dict(vertices=q,segments=np.array([(i,(i+1)%len(q)) for i in range(len(q))])),'p');v,f=t['vertices'],t['triangles'];f=f[[fl.contains(Point(x)) for x in v[f].mean(1)]];X=dflaeche(np.minimum(v,[900,432]),18);X[:,2]=v[:,1];k.add(X[f],dnormal(np.minimum(v,[900,430]))[f],'gehaeuse')
     # dark wall far behind the pipes

@@ -1,0 +1,19 @@
+partdown 2
+part "Bremse hinten rechts" {
+  material "Cast iron" (density: 0.0072 g/mm3)
+  color "#6d6f73"
+  made by cast
+
+  // The half sections turn about the axle; y points outwards, away from the car
+  frame axis_frame = place(origin: [-825.00, 1484.00, 331.50], z: [0, -1, 0], x: [0, 0, 1])
+  frame side_view = place(origin: [-825.00, 1484.00, 331.50], z: [-1, 0, 0], x: [0, 0, 1])
+  sketch disc_section on axis_frame { disc = polygon([[40.0, 6.0], [84.0, 6.0], [84.0, -6.0], [184.0, -6.0], [184.0, -38.0], [76.0, -38.0], [76.0, -2.0], [40.0, -2.0]]) }
+  disc = revolve(disc_section, axis: y)
+  // Caliper, simple block that grips over the edge of the disc
+  frame caliper_view = place(origin: [-785.00, 1484.00, 331.50], z: [-1, 0, 0], x: [0, 0, 1])
+  sketch caliper_plan on caliper_view { caliper = polygon([[-93.6, -168.8], [-71.5, -179.3], [-48.3, -186.9], [-24.4, -191.5], [0.0, -193.0], [24.4, -191.5], [48.3, -186.9], [71.5, -179.3], [93.6, -168.8], [57.2, -103.2], [43.7, -109.6], [29.5, -114.2], [14.9, -117.1], [0.0, -118.0], [-14.9, -117.1], [-29.5, -114.2], [-43.7, -109.6], [-57.2, -103.2]]) }
+  caliper = extrude(caliper_plan, 61)
+
+  // Car axes: middle of the wheelbase, on the ground, nose toward the front
+  frame origin_frame = place(origin: [0, 0, 0], z: [0, 0, 1])
+}
